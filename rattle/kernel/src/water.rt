@@ -35,7 +35,18 @@ pub fn balance(
     hours: f32,
     precip: f32,
     pet: f32,
-) -> Flows {
+) -> Flows
+    ensures conserves {
+        specs.Conserves
+          (record { wm = p.now.wm; ke = p.now.ke; hmaxaq = p.now.hmaxaq; })
+          (record { sm = sm.old; gw = gw.old; hours = hours; precip = precip; pet = pet; })
+          (record {
+            sm = sm.new; gw = gw.new;
+            fast = result.fast; inter = result.inter; base = result.base;
+            evaporated = result.evaporated;
+          })
+    }
+{
     let rain = (precip * hours) as f64;
     let demand = (pet * hours) as f64 * p.ke as f64;
     let top = surface(p, *sm, *gw, hours, rain, demand);
@@ -136,8 +147,8 @@ pub struct Aquifer {
 /// The aquifer spills what doesn't fit, and then drains.
 #[inline(always)]
 pub fn aquifer(p: &Soil, gw: f32, hours: f32) -> Aquifer {
-    let (held, spill) = if gw > p.hmaxaq { (p.hmaxaq, gw - p.hmaxaq) } else { (gw, 0.0) };
+    let (held, spill) = if gw > p.hmaxaq { (p.hmaxaq, (gw - p.hmaxaq) as f64) } else { (gw, 0.0) };
     let base = (p.gwc * ((p.gwe * held / p.hmaxaq).exp() - 1.0) * hours) as f64;
     let base = within(base, held as f64);
-    Aquifer { gw: (held as f64 - base) as f32, out: spill as f64 + base }
+    Aquifer { gw: (held as f64 - base) as f32, out: spill + base }
 }

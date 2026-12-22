@@ -79,3 +79,7 @@ pub record Conserved (i : Inputs) (o : Outputs) : Type 0 where
   pub base : Amount o.base
   pub evaporated : Amount o.evaporated
   pub near : Near (1 // (2 ^ 20) * (before i + 1 // 1)) (after i o) (before i)
+
+-- The promise of `balance`. For other inputs it promises nothing about water, but still doesn't panic.
+abbrev pub Conserves : Soil → Inputs → Outputs → Type 0
+Conserves p i o = Reasonable p i → Conserved i o
