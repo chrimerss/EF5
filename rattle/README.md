@@ -3,8 +3,8 @@
 A port of EF5's CRESTPHYS water balance and kinematic wave routing, with the GeoTIFF input and output that
 they need, to [Rattle](https://github.com/anthropics/rattle), a verified language that resembles Rust.
 
-**Status:** the Rattle compiler has not compiled this code yet, because building it from source takes hours.
-So far the sources have been checked by compiling them with `rustc`, with C's zlib in place of Rattle's.
+**Status:** Rattle's first bootstrap compiler, which has no optimizer and no prover, compiles this code, and the
+program's output is right (see Results). The optimized build and the proofs wait for the full compiler.
 
 | Folder | What it has |
 |---|---|
@@ -56,8 +56,7 @@ What is **not** established yet:
 
 ## Results
 
-A synthetic 1 km CONUS domain of 7000 x 3500 cells, 9,518,107 of them active, for 8 steps on 4 cores. All 21
-output grids of the twin and of the port are bit for bit those of EF5 built with its default flags.
+A synthetic 1 km CONUS domain of 7000 x 3500 cells, 9,518,107 of them active, for 8 steps on 4 cores.
 
 | Program, 4 threads | Seconds | Runs |
 |---|---|---|
@@ -68,6 +67,22 @@ output grids of the twin and of the port are bit for bit those of EF5 built with
 | Port compiled by Rattle | not measured yet | |
 
 The two EF5 rows were timed against each other, and so were the twin and the port, but in different sessions.
-The match in the port needs `powf(slope, 0.5)` not to become a square root. With that optimization, 6 of 9.5
-million cells of one grid differ by 1 or 2 units in the last place. Rattle's own `powf` and `exp` round
-differently from glibc's, so a few such differences are likely there too.
+### Agreement with EF5
+
+EF5 here is built with its default flags. The twin's 21 output grids are bit for bit the same. So are those of
+the port when `rustc` compiles it, which uses the C library's `powf` and `exp` as EF5 does. (That needs
+`powf(slope, 0.5)` not to become a square root, or 6 cells of one grid differ in the last place.)
+
+Rattle has its own `powf` and `exp`, which round to the nearest float where the C library sometimes doesn't.
+So the program that Rattle compiles differs slightly from EF5:
+
+| Grid, after 8 steps | Cells that differ, of 9,518,107 | Largest difference |
+|---|---|---|
+| Unit streamflow, every step | 0 | 0 |
+| Soil moisture, % | 55 | 7.6e-6 |
+| Soil moisture and groundwater states, mm | 56 and 5 | 3.1e-5 |
+| Interflow reservoir, mm | 12,298 | 1.1e-8 |
+| Channel and overland discharge states | 1,305 and 1,080 | 1.6e-9 |
+
+These are from the port compiled by `rustc` with its `f32` functions rounded to the nearest. The program from
+Rattle's bootstrap compiler gave the same bits in all 14 grids of the 7 steps that it was given time for.
