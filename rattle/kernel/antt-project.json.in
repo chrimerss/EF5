@@ -1,0 +1,16 @@
+{
+ "name": "Rattle",
+ "mounts": {
+  "RattleIeee": "@RATTLE@/logic/semantics/ieee",
+  "RattleIntegers": "@RATTLE@/logic/semantics/integers",
+  "RattleSep": "@RATTLE@/logic/sep",
+  "RattleTriples": "@RATTLE@/logic/triples",
+  "native": "@RATTLE@/antt/lib/native",
+  "reals": "@RATTLE@/antt/lib/reals",
+  "std": "@RATTLE@/antt/lib",
+  "RattleFloats": "@RATTLE@/logic/floats"
+ },
+ "native-extensions": [
+  "nat"
+ ]
+}
