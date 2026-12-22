@@ -66,7 +66,7 @@ impl Tif {
         Some(Tif::parse(name, file))
     }
 
-    fn parse(name: &str, file: Vec<u8>) -> Tif {
+    pub fn parse(name: &str, file: Vec<u8>) -> Tif {
         if u32_at(&file, 0) != 0x002a_4949 {
             fail(&format!("{name} is not a little-endian TIFF"));
         }

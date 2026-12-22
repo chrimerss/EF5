@@ -41,7 +41,7 @@ enum Io {
     Serial,
     /// On all threads, between the steps of the model.
     Parallel,
-    /// On all threads, while the model runs.
+    /// While the model runs: one thread waits for the disk, and all of them compress and decompress.
     Overlap,
 }
 
@@ -92,12 +92,16 @@ struct Forcing {
 impl Forcing {
     /// Reads the file, but leaves the raster to be decoded. It is false if the file is missing.
     fn open(&mut self, name: String) -> bool {
-        let tif = Tif::read(&name);
-        self.name = name;
-        match tif {
-            Some(tif) => {
-                self.raster.resize(tif.cells(), 0.0);
-                self.tif = tif;
+        let file = fs::read(&name).ok();
+        self.set(RawFile { name, bytes: file })
+    }
+
+    fn set(&mut self, file: RawFile) -> bool {
+        self.name = file.name;
+        match file.bytes {
+            Some(bytes) => {
+                self.tif = Tif::parse(&self.name, bytes);
+                self.raster.resize(self.tif.cells(), 0.0);
                 true
             }
             None => {
@@ -106,6 +110,13 @@ impl Forcing {
             }
         }
     }
+}
+
+/// A file that was read ahead of time. It has no bytes if it is missing.
+#[derive(Default)]
+struct RawFile {
+    name: String,
+    bytes: Option<Vec<u8>>,
 }
 
 /// What the threads do during a step.
@@ -196,9 +207,12 @@ fn main() {
     let state_dir = task.get("states");
     let state_time = if state_dir.is_empty() { None } else { Some(clock::parse(task.need("time_state"))) };
 
-    // One grid of precipitation is in use while the next one is decoded. The outputs of a step wait for the
-    // next one, which encodes them.
+    // With `Overlap`, a step runs beside the I/O of others. The grid of precipitation for the next step is
+    // decoded, and the file for the one after that is read. The outputs of the last step are encoded, and
+    // those of the one before are written.
     let (mut rain_now, mut rain_next) = (Forcing::default(), Forcing::default());
+    let mut rain_file = RawFile::default();
+    let mut encoded: Vec<Output> = Vec::new();
     let mut pet_name = String::new();
     let mut pet = vec![0.0f32; count];
     let mut places = vec![NONE; count];
@@ -274,9 +288,17 @@ fn main() {
         // The model comes first, and I/O fills in behind it
         let model_start = Instant::now();
         let (mut sm, mut unit_q) = (vec![0.0f32; count], vec![0.0f32; count]);
-        let following = rain_every.after(rain_time);
-        let ahead = options.io == Io::Overlap && following <= end && rain_next.name != rain_name(following);
-        let ahead = ahead && rain_next.open(rain_name(following));
+        let overlap = options.io == Io::Overlap;
+        let next = Some(rain_every.after(rain_time)).filter(|&time| overlap && time <= end);
+        let mut ahead = false;
+        if let Some(name) = next.map(&rain_name).filter(|name| *name != rain_next.name) {
+            ahead = if rain_file.name == name {
+                rain_next.set(std::mem::take(&mut rain_file))
+            } else {
+                rain_next.open(name)
+            };
+        }
+        let later = next.map(|time| rain_every.after(time)).filter(|&time| time <= end).map(&rain_name);
         let net = Net {
             nodes: &model.nodes,
             leaks: &model.leaks,
@@ -289,7 +311,7 @@ fn main() {
         };
         let mut tasks: Vec<Task<'_>> =
             split(&model.chunks, &mut model.state, &mut leaked, &mut sm, &mut unit_q);
-        if options.io == Io::Overlap {
+        if overlap {
             for output in &mut pending {
                 tasks.extend(output.encode(&shape, &model.node_at, options.level).into_iter().map(Task::Encode));
             }
@@ -298,18 +320,26 @@ fn main() {
             let decode = rain_next.tif.decode(&mut rain_next.raster, parts);
             tasks.extend(decode.into_iter().map(Task::Decode));
         }
-        pool::run(threads, tasks, |task| match task {
+        let work = |task: Task<'_>| match task {
             Task::Model(mut part) => check(sweep::chunk(&net, &mut part)),
             Task::Encode(encode) => encode.run(),
             Task::Decode(decode) => decode.run(),
-        });
+        };
+        if overlap {
+            let done = std::mem::take(&mut encoded);
+            let file = pool::run_beside(threads, tasks, work, || {
+                done.iter().for_each(|output| output.write(&shape));
+                later.map(|name| RawFile { bytes: fs::read(&name).ok(), name })
+            });
+            rain_file = file.unwrap_or_default();
+        } else {
+            pool::run(threads, tasks, work);
+        }
         let mut whole =
             Part { first: 0, state: &mut model.state, leaked: &mut leaked, sm: &mut sm, unit_q: &mut unit_q };
         check(sweep::trunk(&net, &mut whole, &model.trunk));
         model_time += model_start.elapsed().as_secs_f64();
-        for output in pending.drain(..) {
-            output.write(&shape);
-        }
+        encoded.append(&mut pending);
 
         let when = clock::dated("YYYYMMDD_HHUU", now);
         if state_time == Some(now) {
@@ -331,7 +361,7 @@ fn main() {
         if want_q {
             pending.push(Output::new(format!("{out_dir}/unitq.{when}.crestphys.tif"), unit_q));
         }
-        if options.io != Io::Overlap {
+        if !overlap {
             encode_all(&mut pending, &model, &shape, io_threads, options.level);
             pending.clear();
         }
@@ -339,6 +369,7 @@ fn main() {
         println!("{when} {:.3} s", step_start.elapsed().as_secs_f64());
         now = every.after(now);
     }
+    encoded.iter().for_each(|output| output.write(&shape));
     encode_all(&mut pending, &model, &shape, io_threads, options.level);
     println!("model regions {model_time:.3} s in {steps} steps");
 
