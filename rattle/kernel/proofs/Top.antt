@@ -1,0 +1,254 @@
+-- `surface` computes what the model does.
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod Top ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌^◌
+from Rattle.kernel.crate.needs use water-surface-returns-clause-splits-goal
+from Rattle.kernel.crate.proofs.Code use
+    Number, add_finite, added, cast, excess-number, excess-under, finite_added, held-over,
+    held-under, held_amount, number, spilled, sub_finite, subtracted, wide_finite
+from Rattle.kernel.crate.proofs.Stages use amount_of_limited, wide_nonneg
+from Rattle.kernel.crate.proofs.Steps use Limit, within_is
+from Rattle.kernel.crate.proofs.Surface use Between, wet_is
+from Rattle.kernel.specs use Amount, Modest
+from Rattle.kernel.specs.Model use
+    Unknown, dry, excess, held, less, narrow, plus, surface, taken, wet, wide, within, zero
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, binary64, fits
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use IsFinite, val
+from reals.Rational.Rat use ℚ, ◌*◌, ◌+◌, ◌//◌, ◌≤◌
+from std.Bool use cond, false, true
+from std.Path use ap, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+mod _ (wm sm gw rain demand : Float) (u : Unknown) where
+  between :
+      Modest wm
+      → Modest sm
+      → Modest gw
+      → Modest rain
+      → Amount demand
+      → F.lt demand rain ≡ true
+      → Between wm sm gw rain demand u
+  between wm_is sm_is gw_is rain_is demand_is test =
+      let water : ℚ = val sm + val gw + val rain in
+      let M : ℚ = water + 1 // 1 + 1 // 1024 * (water + 1 // 1) in
+      let limit : Limit M = record {
+        least =
+            lin (sm_is.amount.nonneg & gw_is.amount.nonneg & rain_is.amount.nonneg) (reify atom)
+              unfold follows in tt;
+        most = lin (sm_is.most & gw_is.most & rain_is.most) (reify atom) unfold follows in tt;
+      } in
+      (wet_is limit wm sm gw rain demand u
+        (record {
+          wm_is = wm_is.amount;
+          wm_most = wm_is.most;
+          sm_is = sm_is.amount;
+          gw_is = gw_is.amount;
+          rain_is = rain_is.amount;
+          demand_is = λ _. demand_is;
+          fits =
+              lin (sm_is.amount.nonneg & gw_is.amount.nonneg & rain_is.amount.nonneg) (reify atom)
+                unfold follows in tt;
+        })
+        test).1
+
+  surface-wet :
+      F.lt demand rain ≡ true → surface wm sm gw rain demand u ≡ wet wm sm gw rain demand u
+  unfolding surface
+  surface-wet test = ap (λ b. cond b (wet wm sm gw rain demand u) (dry wm sm gw rain demand u)) test
+
+  surface-dry :
+      F.lt demand rain ≡ false → surface wm sm gw rain demand u ≡ dry wm sm gw rain demand u
+  unfolding surface
+  surface-dry test = ap (λ b. cond b (wet wm sm gw rain demand u) (dry wm sm gw rain demand u)) test
+
+pub water-surface-returns-clause-splits {𝓁} : water-surface-returns-clause-splits-goal {𝓁}
+unfolding wet dry
+water-surface-returns-clause-splits known wm_is sm_is gw_is rain_is demand_is =
+    let wm = known.args.p.now.wm in
+    let sm = known.args.sm in
+    let gw = known.args.gw in
+    let rain = known.args.rain in
+    let demand = known.args.demand in
+    let store : known.if-sm-wm.value-field-0 ≡ held wm sm = elim known.if-sm-wm.branch [
+      | inl way ↦ way.value-field-0-is ∙ sym (held-over way.if-sm-wm.is)
+      | inr way ↦ way.value-field-0-is ∙ sym (held-under way.if-sm-wm.is)
+    ] in
+    let spill : known.if-sm-wm.value-field-1 ≡ excess wm sm = elim known.if-sm-wm.branch [
+      | inl way ↦
+          way.value-field-1-is
+          ∙ spilled known.ranges.p-wm.0 known.ranges.sm.0 wm_is.amount sm_is.amount way.if-sm-wm.is
+              way.sub.ensures.value way.cast.ensures.value
+      | inr way ↦ way.value-field-1-is ∙ sym (excess-under way.if-sm-wm.is)
+    ] in
+    let amount = held_amount wm sm wm_is.amount sm_is.amount in
+    let store_amount = subst⁻¹ Amount store amount in
+    let store_number = number _ store_amount.finite in
+    let held_fits = subst (λ x. T (fits binary32 x)) store known.ranges-held.held.0 in
+    let spill_number =
+      subst⁻¹ (λ x. Number x) spill (excess-number wm sm wm_is.amount sm_is.amount) in
+    elim known.if-rain-demand.branch [
+      | inl way ↦
+          let test = way.if-rain-demand.is in
+          let net_number =
+            sub_finite binary64 rain demand rain_is.amount.finite (number _ demand_is.finite) in
+          let net =
+            subtracted binary64 known.ranges.rain.0 known.ranges.demand.0
+              (number _ rain_is.amount.finite) (number _ demand_is.finite) net_number
+              way.sub-net.ensures.value in
+          let soaked = way.within-soil.ensures.value ∙ ap (within way.mul.result) net in
+          let known_net =
+            (between wm sm gw rain demand
+              (record {
+                soaks = way.mul.result;
+                into = zero;
+                can = zero;
+                from_soil = zero;
+                from_ground = zero;
+                full = false;
+              })
+              wm_is sm_is gw_is rain_is demand_is test).net in
+          let soaked_is =
+            within_is way.mul.result (less rain demand) known_net.finite known_net.nonneg in
+          let soaked_amount = subst⁻¹ Amount soaked (amount_of_limited soaked_is) in
+          let (into, full, parts) =
+            way.infiltrate-taken.ensures.splits wm_is.amount store_amount soaked_amount in
+          let split = parts ∙ λ i. taken wm (store i) (soaked i) into full in
+          let u : Unknown = record {
+            soaks = way.mul.result;
+            into = into;
+            can = way.mul-can.result;
+            from_soil = zero;
+            from_ground = zero;
+            full = full;
+          } in
+          let mid = between wm sm gw rain demand u wm_is sm_is gw_is rain_is demand_is test in
+          let net_fin = subst⁻¹ IsFinite net mid.net.finite in
+          let runoff = ap (λ s. s.1) split in
+          let ground = way.within-to_ground.ensures.value ∙ ap (within way.mul-can.result) runoff in
+          let ground_fin =
+            subst⁻¹ IsFinite ground
+              (within_is way.mul-can.result _ mid.runoff.finite mid.runoff.nonneg).finite in
+          let runoff_fin = subst⁻¹ IsFinite runoff mid.runoff.finite in
+          let inter =
+            subtracted binary64 way.infiltrate-taken.range-runoff.0 way.within-to_ground.range.0
+              (number _ runoff_fin) (number _ ground_fin)
+              (sub_finite binary64 _ _ runoff_fin (number _ ground_fin))
+              way.sub-then-rain-demand-2.ensures.value
+            ∙ λ i. less (runoff i) (ground i) in
+          let over =
+            subtracted binary64 way.sub-net.range.0 way.within-soil.range.0 (number _ net_fin)
+              (number _ soaked_amount.finite)
+              (sub_finite binary64 _ _ net_fin (number _ soaked_amount.finite))
+              way.sub-then-rain-demand.ensures.value
+            ∙ λ i. less (net i) (soaked i) in
+          let over_fin = subst⁻¹ IsFinite over mid.over.finite in
+          let overland =
+            added binary64 way.sub-then-rain-demand.range.0 known.ranges-excess.excess.0
+              (number _ over_fin) spill_number (add_finite binary64 _ _ over_fin spill_number)
+              way.add-then-rain-demand.ensures.value
+            ∙ λ i. plus (over i) (spill i) in
+          (u,
+            ap
+                (λ r. record {
+                  soil = r.soil;
+                  gw = r.gw;
+                  overland = r.overland;
+                  to_ground = r.to_ground;
+                  to_inter = r.to_inter;
+                  evaporated = r.evaporated;
+                })
+                way.value-is
+              ∙ (λ i. record {
+                soil = (split i).0;
+                gw = gw;
+                overland = overland i;
+                to_ground = ground i;
+                to_inter = inter i;
+                evaporated = demand;
+              })
+              ∙ sym (surface-wet wm sm gw rain demand u test))
+      | inr way ↦
+          let test = way.if-rain-demand.is in
+          let wide_store = wide_finite _ held_fits amount.finite in
+          let start =
+            cast binary64 store_number way.cast-else-rain-demand-3.ensures.value ∙ ap wide store in
+          let start' =
+            cast binary64 store_number way.cast-else-rain-demand-7.ensures.value ∙ ap wide store in
+          let start'_fin = subst⁻¹ IsFinite start' wide_store in
+          let up =
+            way.within-from_soil.ensures.value
+            ∙ ap (within way.div-else-rain-demand.result) start in
+          let up_fin =
+            subst⁻¹ IsFinite up
+              (within_is way.div-else-rain-demand.result _ wide_store
+                (wide_nonneg _ held_fits amount)).finite in
+          let wide_gw = wide_finite gw known.ranges.gw.0 gw_is.amount.finite in
+          let gw_number = number _ gw_is.amount.finite in
+          let deep = cast binary64 gw_number way.cast-else-rain-demand-6.ensures.value in
+          let deep' = cast binary64 gw_number way.cast-else-rain-demand-8.ensures.value in
+          let deep'_fin = subst⁻¹ IsFinite deep' wide_gw in
+          let rise =
+            way.within-from_ground.ensures.value
+            ∙ ap (within way.div-else-rain-demand-2.result) deep in
+          let rise_fin =
+            subst⁻¹ IsFinite rise
+              (within_is way.div-else-rain-demand-2.result _ wide_gw
+                (wide_nonneg gw known.ranges.gw.0 gw_is.amount)).finite in
+          let soil =
+            subtracted binary64 way.cast-else-rain-demand-7.range.0 way.within-from_soil.range.0
+              (number _ start'_fin) (number _ up_fin)
+              (sub_finite binary64 _ _ start'_fin (number _ up_fin))
+              way.sub-else-rain-demand-4.ensures.value
+            ∙ λ i. less (start' i) (up i) in
+          let left_number = sub_finite binary64 _ _ deep'_fin (number _ rise_fin) in
+          let left =
+            subtracted binary64 way.cast-else-rain-demand-8.range.0 way.within-from_ground.range.0
+              (number _ deep'_fin) (number _ rise_fin) left_number
+              way.sub-else-rain-demand-5.ensures.value in
+          let ground =
+            cast binary32 (subst⁻¹ (λ x. Number x) left left_number)
+              way.cast-else-rain-demand-9.ensures.value
+            ∙ ap narrow left
+            ∙ λ i. narrow (less (deep' i) (rise i)) in
+          let first_number = add_finite binary64 rain _ rain_is.amount.finite (number _ up_fin) in
+          let first =
+            added binary64 known.ranges.rain.0 way.within-from_soil.range.0
+              (number _ rain_is.amount.finite) (number _ up_fin) first_number
+              way.add-else-rain-demand.ensures.value in
+          let first'_number = subst⁻¹ (λ x. Number x) first first_number in
+          let evaporated =
+            added binary64 way.add-else-rain-demand.range.0 way.within-from_ground.range.0
+              first'_number (number _ rise_fin) (finite_added binary64 _ _ first'_number rise_fin)
+              way.add-else-rain-demand-2.ensures.value
+            ∙ λ i. plus ((first ∙ ap (plus rain) up) i) (rise i) in
+          let u : Unknown = record {
+            soaks = zero;
+            into = zero;
+            can = zero;
+            from_soil = way.div-else-rain-demand.result;
+            from_ground = way.div-else-rain-demand-2.result;
+            full = false;
+          } in
+          (u,
+            ap
+                (λ r. record {
+                  soil = r.soil;
+                  gw = r.gw;
+                  overland = r.overland;
+                  to_ground = r.to_ground;
+                  to_inter = r.to_inter;
+                  evaporated = r.evaporated;
+                })
+                way.value-is
+              ∙ (λ i. record {
+                soil = soil i;
+                gw = ground i;
+                overland = spill i;
+                to_ground = zero;
+                to_inter = zero;
+                evaporated = evaporated i;
+              })
+              ∙ sym (surface-dry wm sm gw rain demand u test))
+    ]

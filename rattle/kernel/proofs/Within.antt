@@ -1,0 +1,142 @@
+-- `within` and `infiltrate` compute what the model does.
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod Within ⦃this_target : ThisTarget⦄ where
+from Rattle.kernel.crate.needs use
+    water-infiltrate-returns-clause-splits-goal,
+    water-infiltrate-returns-then-add-wm_max-clause-splits-goal,
+    water-infiltrate-returns-then-not-held-wm-clause-splits-goal,
+    water-infiltrate-returns-then-rain-room-clause-splits-goal, water-within-returns-goal
+from Rattle.kernel.crate.proofs.Code use
+    Number, add_finite, added, cast, cast_number, number, sub_finite, subtracted, taken-full,
+    taken-into, taken-over, taken-spare, wide_finite
+from Rattle.kernel.crate.proofs.Steps use within_is
+from Rattle.kernel.specs.Model use less, plus, room, wide, within, zero
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use binary32, binary64
+from RattleFloats.Value use IsFinite
+from std.Bool use cond, false, true
+from std.Path use ap, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+pub water-within-returns {𝓁} : water-within-returns-goal {𝓁}
+unfolding within
+water-within-returns known = elim known.if-x-gt0.branch [
+  | inl way ↦ elim way.if-x-most.branch [
+    | inl small ↦
+        way.value-is
+        ∙ small.value-is
+        ∙ sym (
+            ap
+              (λ b.
+                cond b (cond (F.lt known.args.x known.args.most) known.args.x known.args.most) zero)
+              way.if-x-gt0.is
+            ∙ ap (λ b. cond b known.args.x known.args.most) small.if-x-most.is)
+    | inr large ↦
+        way.value-is
+        ∙ large.value-is
+        ∙ sym (
+            ap
+              (λ b.
+                cond b (cond (F.lt known.args.x known.args.most) known.args.x known.args.most) zero)
+              way.if-x-gt0.is
+            ∙ ap (λ b. cond b known.args.x known.args.most) large.if-x-most.is)
+  ]
+  | inr way ↦
+      way.value-is
+      ∙ sym (
+          ap
+            (λ b.
+              cond b (cond (F.lt known.args.x known.args.most) known.args.x known.args.most) zero)
+            way.if-x-gt0.is)
+]
+
+pub water-infiltrate-returns-then-not-held-wm-clause-splits {𝓁} :
+    water-infiltrate-returns-then-not-held-wm-clause-splits-goal {𝓁}
+water-infiltrate-returns-then-not-held-wm-clause-splits known wm_is held_is rain_is =
+    let soil = cast binary64 (number _ held_is.finite) known.cast.ensures.value in
+    (zero, false,
+      (λ i. (soil i, known.args.rain))
+        ∙ sym (
+            taken-full known.args.p.now.wm known.args.held known.args.rain zero
+              known.if-not-held-wm.is))
+
+pub water-infiltrate-returns-then-rain-room-clause-splits {𝓁} :
+    water-infiltrate-returns-then-rain-room-clause-splits-goal {𝓁}
+unfolding room
+water-infiltrate-returns-then-rain-room-clause-splits known wm_is held_is rain_is =
+    let wm = known.args.p.now.wm in
+    let h = known.args.held in
+    let rain = known.args.rain in
+    let gap =
+      subtracted binary32 known.ranges.p-wm.0 known.ranges.held.0 (number _ wm_is.finite)
+        (number _ held_is.finite) (sub_finite binary32 wm h wm_is.finite (number _ held_is.finite))
+        known.sub-then-add-wm_max.ensures.value in
+    let space =
+      cast binary64
+        (subst⁻¹ (λ x. Number x) gap
+          (sub_finite binary32 wm h wm_is.finite (number _ held_is.finite)))
+        known.cast-room.ensures.value
+      ∙ ap wide gap in
+    let start = cast binary64 (number _ held_is.finite) known.cast-then-rain-room.ensures.value in
+    let start_fin = subst⁻¹ IsFinite start (wide_finite h known.ranges.held.0 held_is.finite) in
+    let soil =
+      added binary64 known.cast-then-rain-room.range.0 known.ranges.rain.0 (number _ start_fin)
+        (number _ rain_is.finite) (add_finite binary64 _ rain start_fin (number _ rain_is.finite))
+        known.add-then-rain-room.ensures.value
+      ∙ ap (λ x. plus x rain) start in
+    (zero, true,
+      (λ i. (soil i, zero))
+        ∙ sym (
+            taken-spare wm h rain zero known.if-not-held-wm.is
+              (ap (F.lt rain) (sym space) ∙ known.if-rain-room.is)))
+
+pub water-infiltrate-returns-then-add-wm_max-clause-splits {𝓁} :
+    water-infiltrate-returns-then-add-wm_max-clause-splits-goal {𝓁}
+unfolding room
+water-infiltrate-returns-then-add-wm_max-clause-splits known wm_is held_is rain_is =
+    let wm = known.args.p.now.wm in
+    let h = known.args.held in
+    let rain = known.args.rain in
+    let gap_number = sub_finite binary32 wm h wm_is.finite (number _ held_is.finite) in
+    let gap =
+      subtracted binary32 known.ranges.p-wm.0 known.ranges.held.0 (number _ wm_is.finite)
+        (number _ held_is.finite) gap_number known.sub-then-add-wm_max.ensures.value in
+    let space =
+      cast binary64 (subst⁻¹ (λ x. Number x) gap gap_number) known.cast-room.ensures.value
+      ∙ ap wide gap in
+    let space_number = subst⁻¹ (λ x. Number x) space (cast_number binary64 _ gap_number) in
+    let soil = cast binary64 (number _ wm_is.finite) known.cast-then-add-wm_max.ensures.value in
+    let runoff =
+      subtracted binary64 known.ranges.rain.0 known.cast-room.range.0 (number _ rain_is.finite)
+        space_number (sub_finite binary64 rain _ rain_is.finite space_number)
+        known.sub-then-add-wm_max-2.ensures.value
+      ∙ ap (less rain) space in
+    (zero, true,
+      (λ i. (soil i, runoff i))
+        ∙ sym (
+            taken-over wm h rain zero known.if-not-held-wm.is
+              (ap (F.lt rain) (sym space) ∙ known.if-rain-room.is)))
+
+pub water-infiltrate-returns-clause-splits {𝓁} : water-infiltrate-returns-clause-splits-goal {𝓁}
+water-infiltrate-returns-clause-splits known wm_is held_is rain_is =
+    let wm = known.args.p.now.wm in
+    let h = known.args.held in
+    let rain = known.args.rain in
+    let into = known.within-into.ensures.value in
+    let into_fin =
+      subst⁻¹ IsFinite into
+        (within_is known.mul.result rain rain_is.finite rain_is.nonneg).finite in
+    let start = cast binary64 (number _ held_is.finite) known.cast-4.ensures.value in
+    let start_fin = subst⁻¹ IsFinite start (wide_finite h known.ranges.held.0 held_is.finite) in
+    let soil =
+      added binary64 known.cast-4.range.0 known.within-into.range.0 (number _ start_fin)
+        (number _ into_fin) (add_finite binary64 _ _ start_fin (number _ into_fin))
+        known.add-3.ensures.value
+      ∙ λ i. plus (start i) (into i) in
+    let runoff =
+      subtracted binary64 known.ranges.rain.0 known.within-into.range.0 (number _ rain_is.finite)
+        (number _ into_fin) (sub_finite binary64 rain _ rain_is.finite (number _ into_fin))
+        known.sub-5.ensures.value
+      ∙ ap (less rain) into in
+    (known.mul.result, false,
+      (λ i. (soil i, runoff i))
+        ∙ sym (taken-into wm h rain known.mul.result known.if-not-held-wm.is))

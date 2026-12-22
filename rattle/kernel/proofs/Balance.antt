@@ -1,58 +1,21 @@
 -- Water is conserved: what a step leaves in the cell, evaporates and runs off is what was there and what
 -- rained, but for one part in 2 ^ 20 and one nanometre.
 from Prim.Native.Nat use ◌^◌
+from Rattle.kernel.crate.proofs.Budget use tiny
+from Rattle.kernel.crate.proofs.Flow use flow_is
+from Rattle.kernel.crate.proofs.Stages use amount_of_is, cost_nonneg, held_is
+from Rattle.kernel.crate.proofs.Steps use
+    Limit, add_is, cast_is, cost, loose, loose_cast, loose_range, mul_is, sub_is, within_is
+from Rattle.kernel.crate.proofs.Surface use Balanced, surface_is, total
+from Rattle.kernel.specs use Amount, Conserved, Inputs, Near, Reasonable, Soil, before
+from Rattle.kernel.specs.Model use
+    Anything, Surface, balance, base, demand, drained, excess, filled, leaves, plus, rain, top, wide
 use RattleFloats.Ieee as F
-from RattleFloats.Ieee use Float, binary32, binary64
+from RattleFloats.Ieee use binary32, binary64
 from RattleFloats.Proofs.FloatOps use mul_val
 from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌, ◌✕◌
 from RattleFloats.Value use val
-from Rattle.kernel.specs use
-    Amount, Conserved, Inputs, Near, Outputs, Reasonable, Soil, before
-from Rattle.kernel.crate.proofs.Budget use tiny
-from Rattle.kernel.crate.proofs.Steps use
-    Limit, add_is, cast_is, cost, loose, loose_cast, loose_range, mul_is, sub_is, within,
-    within_is
-from Rattle.kernel.crate.proofs.Stages use
-    amount_of_is, cost_nonneg, excess, held, held_is, less, narrow,
-    plus, wide
-from Rattle.kernel.crate.proofs.Surface use Balanced, Surface, Unknown, surface, surface_is, total
-from Rattle.kernel.crate.proofs.Flow use flow, flow_is
 from reals.Rational.Rat use nat, ℚ, 𝟘, ◌*◌, ◌+◌, ◌//◌, ◌≤◌
-
--- What the code gets from `powf`, `exp`, divisions and the soil's other parameters.
-pub record Anything : Type 0 where
-  pub surface : Unknown
-  pub drain : Float
-  pub base : Float
-
-mod _ (p : Soil) (i : Inputs) (any : Anything) where
-  abbrev pub rain : Float
-  rain = wide (F.mul binary32 i.precip i.hours)
-
-  abbrev pub demand : Float
-  demand = F.mul binary64 (wide (F.mul binary32 i.pet i.hours)) (wide p.ke)
-
-  abbrev pub top : Surface
-  top = surface p.wm i.sm i.gw rain demand any.surface
-
-  abbrev pub drained : Float
-  drained = within any.drain top.soil
-
-  abbrev pub filled : Float
-  filled = narrow (plus (wide top.gw) (plus top.to_ground drained))
-
-  abbrev pub base : Float
-  base = within any.base (wide (held p.hmaxaq filled))
-
-  unfoldable pub balance : Outputs
-  balance = record {
-    sm = narrow (less top.soil drained);
-    gw = narrow (less (wide (held p.hmaxaq filled)) base);
-    fast = flow i.hours top.overland;
-    inter = flow i.hours top.to_inter;
-    base = flow i.hours (plus (excess p.hmaxaq filled) base);
-    evaporated = top.evaporated;
-  }
 
 mod _ (p : Soil) (i : Inputs) (any : Anything) (it : Reasonable p i) where
   abbrev water : ℚ
@@ -62,16 +25,21 @@ mod _ (p : Soil) (i : Inputs) (any : Anything) (it : Reasonable p i) where
   abbrev M : ℚ
   M = water + 1 // 1 + 1 // 1024 * (water + 1 // 1)
 
-  rained : (𝟘 ≤ val i.precip * val i.hours) × (val i.precip * val i.hours ≤ nat (2 ^ 60))
+  pub rained : (𝟘 ≤ val i.precip * val i.hours) × (val i.precip * val i.hours ≤ nat (2 ^ 60))
   rained =
       (lin (it.precip.amount.nonneg ✕ it.hours.least & it.precip.amount.nonneg) (reify atom)
           unfold follows in tt,
-        lin (it.precip.most ✕ it.hours.least & it.hours.most & it.precip.most
-            & it.precip.amount.nonneg ✕ it.hours.most) (reify atom) unfold follows in tt)
+        lin
+          (it.precip.most ✕ it.hours.least
+            & it.hours.most
+            & it.precip.most
+            & it.precip.amount.nonneg ✕ it.hours.most)
+          (reify atom) unfold follows in tt)
 
   limit : Limit M
   limit = record {
-    least = lin (rained & it.sm.amount.nonneg & it.gw.amount.nonneg) (reify atom) unfold follows in tt;
+    least =
+        lin (rained & it.sm.amount.nonneg & it.gw.amount.nonneg) (reify atom) unfold follows in tt;
     most = lin (rained & it.sm.most & it.gw.most) (reify atom) unfold follows in tt;
   }
 
@@ -82,54 +50,69 @@ mod _ (p : Soil) (i : Inputs) (any : Anything) (it : Reasonable p i) where
   spare : water + nat 80 * cost M ≤ M
   spare = lin (rained & it.sm.amount.nonneg & it.gw.amount.nonneg) (reify atom) unfold follows in tt
 
-  rain_is : Amount (rain p i any)
+  pub rain_is :
+      Amount (rain p i any)
       × Near (cost M + tiny (cost M)) (val (rain p i any)) (val i.precip * val i.hours)
   rain_is =
       let room : val i.precip * val i.hours + nat 80 * cost M ≤ M =
         lin (spare & it.sm.amount.nonneg & it.gw.amount.nonneg) (reify atom) unfold follows in tt in
-      let product = mul_is limit binary32 i.precip i.hours it.precip.amount.finite it.hours.finite
-        rained.0 (lin (room & c) (reify atom) unfold follows in tt) in
-      let cast = cast_is limit binary64 _ product.finite product.nonneg
-        (lin (product.near.above & room & c) (reify atom) unfold follows in tt) in
-      (amount_of_is cast, record {
-        above = lin (product.near.above & cast.near.above) (reify atom) unfold follows in tt;
-        below = lin (product.near.below & cast.near.below) (reify atom) unfold follows in tt;
-      })
+      let product =
+        mul_is limit binary32 i.precip i.hours it.precip.amount.finite it.hours.finite rained.0
+          (lin (room & c) (reify atom) unfold follows in tt) in
+      let cast =
+        cast_is limit binary64 _ product.finite product.nonneg
+          (lin (product.near.above & room & c) (reify atom) unfold follows in tt) in
+      (amount_of_is cast,
+        record {
+          above = lin (product.near.above & cast.near.above) (reify atom) unfold follows in tt;
+          below = lin (product.near.below & cast.near.below) (reify atom) unfold follows in tt;
+        })
 
-  demand_is : Amount (demand p i any)
+  pub demand_is : Amount (demand p i any)
   demand_is =
       let positive : 𝟘 ≤ val i.pet * val i.hours =
         lin (it.pet.amount.nonneg ✕ it.hours.least & it.pet.amount.nonneg) (reify atom)
           unfold follows in tt in
       let most : val i.pet * val i.hours ≤ nat (2 ^ 60) =
-        lin (it.pet.most ✕ it.hours.least & it.hours.most & it.pet.most
-            & it.pet.amount.nonneg ✕ it.hours.most) (reify atom) unfold follows in tt in
+        lin
+          (it.pet.most ✕ it.hours.least
+            & it.hours.most
+            & it.pet.most
+            & it.pet.amount.nonneg ✕ it.hours.most)
+          (reify atom) unfold follows in tt in
       let wide_most : val i.pet * val i.hours ≤ nat (2 ^ 120) =
         lin most (reify atom) unfold follows in tt in
-      let first = loose binary32 _ _ positive wide_most
-        (mul_val binary32 i.pet i.hours it.pet.amount.finite it.hours.finite
+      let first = loose binary32 _ _ positive wide_most (
+        mul_val binary32 i.pet i.hours it.pet.amount.finite it.hours.finite
           (loose_range binary32 _ positive wide_most)) in
-      let left = loose_cast binary64 _ first.finite first.nonneg
-        (lin (first.near.above & most) (reify atom) unfold follows in tt) in
+      let left =
+        loose_cast binary64 _ first.finite first.nonneg
+          (lin (first.near.above & most) (reify atom) unfold follows in tt) in
       let left_most : val (wide (F.mul binary32 i.pet i.hours)) ≤ nat (2 ^ 62) =
         lin (left.near.above & first.near.above & most) (reify atom) unfold follows in tt in
-      let right = loose_cast binary64 p.ke it.ke.amount.finite it.ke.amount.nonneg
-        (lin it.ke.most (reify atom) unfold follows in tt) in
+      let right =
+        loose_cast binary64 p.ke it.ke.amount.finite it.ke.amount.nonneg
+          (lin it.ke.most (reify atom) unfold follows in tt) in
       let right_most : val (wide p.ke) ≤ nat (2 ^ 41) =
         lin (right.near.above & it.ke.most) (reify atom) unfold follows in tt in
       let nonneg : 𝟘 ≤ val (wide (F.mul binary32 i.pet i.hours)) * val (wide p.ke) =
         lin (left.nonneg ✕ right.nonneg) (reify atom) unfold follows in tt in
-      let product_most :
-          val (wide (F.mul binary32 i.pet i.hours)) * val (wide p.ke) ≤ nat (2 ^ 120) =
+      let product_most : val (wide (F.mul binary32 i.pet i.hours)) * val (wide p.ke)
+          ≤ nat (2 ^ 120) =
         lin (left_most ✕ right.nonneg & right_most) (reify atom) unfold follows in tt in
-      amount_of_is (loose binary64 _ _ nonneg product_most
-        (mul_val binary64 _ _ left.finite right.finite (loose_range binary64 _ nonneg product_most)))
+      amount_of_is (
+        loose binary64 _ _ nonneg product_most (
+          mul_val binary64 _ _ left.finite right.finite
+            (loose_range binary64 _ nonneg product_most)))
 
   abbrev t : Surface
   t = top p i any
 
-  surfaced : Balanced (nat 2 * cost M + nat 10 * tiny (cost M)) (top p i any)
-      (val i.sm + val i.gw + val (rain p i any))
+  pub surfaced :
+      Balanced
+        (nat 2 * cost M + nat 10 * tiny (cost M))
+        (top p i any)
+        (val i.sm + val i.gw + val (rain p i any))
   surfaced = surface_is limit p.wm i.sm i.gw (rain p i any) (demand p i any) any.surface (record {
     wm_is = it.wm.amount;
     wm_most = lin it.wm.most (reify atom) unfold follows in tt;
@@ -147,88 +130,115 @@ mod _ (p : Soil) (i : Inputs) (any : Anything) (it : Reasonable p i) where
   pub record Below : Type 0 where
     pub sm : Amount (balance p i any).sm
     pub gw : Amount (balance p i any).gw
+    pub all : Amount (filled p i any)
     pub out : Amount (plus (excess p.hmaxaq (filled p i any)) (base p i any))
-    pub near : Near (nat 4 * cost M + nat 12 * tiny (cost M))
-        (val (balance p i any).sm + val (balance p i any).gw
-          + val (plus (excess p.hmaxaq (filled p i any)) (base p i any)))
-        (val (top p i any).soil + val (top p i any).gw + val (top p i any).to_ground)
+    pub near :
+        Near
+          (nat 4 * cost M + nat 12 * tiny (cost M))
+          (val (balance p i any).sm
+            + val (balance p i any).gw
+            + val (plus (excess p.hmaxaq (filled p i any)) (base p i any)))
+          (val (top p i any).soil + val (top p i any).gw + val (top p i any).to_ground)
 
-  below_is : Below
-  unfolding balance
+  pub below_is : Below
+  unfolding balance drained
   below_is =
       let s = surfaced in
       let others = s.overland.nonneg & s.to_inter.nonneg & s.evaporated.nonneg in
       let out = within_is any.drain t.soil s.soil.finite s.soil.nonneg in
-      let kept = sub_is limit binary64 t.soil (drained p i any) s.soil.finite out.finite
-        (lin out.most (reify atom) unfold follows in tt)
-        (lin (out.nonneg & whole & others & s.gw.nonneg & s.to_ground.nonneg & c) (reify atom)
-          unfold follows in tt) in
-      let sm = cast_is limit binary32 _ kept.finite kept.nonneg
-        (lin (kept.near.above & out.nonneg & whole & others & s.gw.nonneg & s.to_ground.nonneg & c)
+      let kept =
+        sub_is limit binary64 t.soil (leaves p i any) s.soil.finite out.finite
+          (lin out.most (reify atom) unfold follows in tt)
+          (lin (out.nonneg & whole & others & s.gw.nonneg & s.to_ground.nonneg & c) (reify atom)
+            unfold follows in tt) in
+      let sm = cast_is limit binary32 _ kept.finite kept.nonneg (
+        lin (kept.near.above & out.nonneg & whole & others & s.gw.nonneg & s.to_ground.nonneg & c)
           (reify atom) unfold follows in tt) in
-      let gw = cast_is limit binary64 t.gw s.gw.finite s.gw.nonneg
-        (lin (whole & others & s.soil.nonneg & s.to_ground.nonneg & c) (reify atom)
+      let gw = cast_is limit binary64 t.gw s.gw.finite s.gw.nonneg (
+        lin (whole & others & s.soil.nonneg & s.to_ground.nonneg & c) (reify atom)
           unfold follows in tt) in
-      let added = add_is limit binary64 t.to_ground (drained p i any) s.to_ground.finite out.finite
-        (lin (s.to_ground.nonneg & out.nonneg) (reify atom) unfold follows in tt)
-        (lin (out.most & whole & others & s.gw.nonneg & c) (reify atom) unfold follows in tt) in
-      let sum = add_is limit binary64 _ _ gw.finite added.finite
-        (lin (gw.nonneg & added.nonneg) (reify atom) unfold follows in tt)
-        (lin (gw.near.above & added.near.above & out.most & whole & others & c) (reify atom)
-          unfold follows in tt) in
-      let full = cast_is limit binary32 _ sum.finite sum.nonneg
-        (lin (sum.near.above & gw.near.above & added.near.above & out.most & whole & others & c)
+      let added =
+        add_is limit binary64 t.to_ground (leaves p i any) s.to_ground.finite out.finite
+          (lin (s.to_ground.nonneg & out.nonneg) (reify atom) unfold follows in tt)
+          (lin (out.most & whole & others & s.gw.nonneg & c) (reify atom) unfold follows in tt) in
+      let sum =
+        add_is limit binary64 _ _ gw.finite added.finite
+          (lin (gw.nonneg & added.nonneg) (reify atom) unfold follows in tt)
+          (lin (gw.near.above & added.near.above & out.most & whole & others & c) (reify atom)
+            unfold follows in tt) in
+      let full = cast_is limit binary32 _ sum.finite sum.nonneg (
+        lin (sum.near.above & gw.near.above & added.near.above & out.most & whole & others & c)
           (reify atom) unfold follows in tt) in
       let full_most : val (filled p i any) + nat 40 * cost M ≤ M =
-        lin (full.near.above & sum.near.above & gw.near.above & added.near.above & out.most & whole
-            & others & c) (reify atom) unfold follows in tt in
-      let split = held_is limit p.hmaxaq (filled p i any) it.hmaxaq.amount (amount_of_is full)
-        (lin (full_most & c) (reify atom) unfold follows in tt) in
-      let store = cast_is limit binary64 _ split.first.finite split.first.nonneg
-        (lin (split.near.above & split.second.nonneg & full_most & c) (reify atom)
+        lin
+          (full.near.above & sum.near.above & gw.near.above & added.near.above & out.most & whole
+            & others & c)
+          (reify atom) unfold follows in tt in
+      let split =
+        held_is limit p.hmaxaq (filled p i any) it.hmaxaq.amount (amount_of_is full)
+          (lin (full_most & c) (reify atom) unfold follows in tt) in
+      let store = cast_is limit binary64 _ split.first.finite split.first.nonneg (
+        lin (split.near.above & split.second.nonneg & full_most & c) (reify atom)
           unfold follows in tt) in
       let flows = within_is any.base _ store.finite store.nonneg in
-      let left = sub_is limit binary64 _ _ store.finite flows.finite
-        (lin flows.most (reify atom) unfold follows in tt)
-        (lin (flows.nonneg & store.near.above & split.near.above & split.second.nonneg & full_most & c)
+      let left =
+        sub_is limit binary64 _ _ store.finite flows.finite
+          (lin flows.most (reify atom) unfold follows in tt)
+          (lin
+            (flows.nonneg & store.near.above & split.near.above & split.second.nonneg & full_most
+              & c)
+            (reify atom) unfold follows in tt) in
+      let gw' = cast_is limit binary32 _ left.finite left.nonneg (
+        lin
+          (left.near.above & flows.nonneg & store.near.above & split.near.above
+            & split.second.nonneg & full_most & c)
           (reify atom) unfold follows in tt) in
-      let gw' = cast_is limit binary32 _ left.finite left.nonneg
-        (lin (left.near.above & flows.nonneg & store.near.above & split.near.above
-            & split.second.nonneg & full_most & c) (reify atom) unfold follows in tt) in
-      let leaves = add_is limit binary64 _ _ split.second.finite flows.finite
-        (lin (split.second.nonneg & flows.nonneg) (reify atom) unfold follows in tt)
-        (lin (flows.most & store.near.above & split.near.above & full_most & c) (reify atom)
-          unfold follows in tt) in
+      let leaves =
+        add_is limit binary64 _ _ split.second.finite flows.finite
+          (lin (split.second.nonneg & flows.nonneg) (reify atom) unfold follows in tt)
+          (lin (flows.most & store.near.above & split.near.above & full_most & c) (reify atom)
+            unfold follows in tt) in
       record {
         sm = amount_of_is sm;
         gw = amount_of_is gw';
+        all = amount_of_is full;
         out = amount_of_is leaves;
         near = record {
-          above = lin (kept.near.above & sm.near.above & gw.near.above & added.near.above
-              & sum.near.above & full.near.above & split.near.above & store.near.above
-              & left.near.above & gw'.near.above & leaves.near.above & c) (reify atom)
-            unfold follows in tt;
-          below = lin (kept.near.below & sm.near.below & gw.near.below & added.near.below
-              & sum.near.below & full.near.below & split.near.below & store.near.below
-              & left.near.below & gw'.near.below & leaves.near.below & c) (reify atom)
-            unfold follows in tt;
+          above =
+              lin
+                (kept.near.above & sm.near.above & gw.near.above & added.near.above & sum.near.above
+                  & full.near.above & split.near.above & store.near.above & left.near.above
+                  & gw'.near.above & leaves.near.above & c)
+                (reify atom) unfold follows in tt;
+          below =
+              lin
+                (kept.near.below & sm.near.below & gw.near.below & added.near.below & sum.near.below
+                  & full.near.below & split.near.below & store.near.below & left.near.below
+                  & gw'.near.below & leaves.near.below & c)
+                (reify atom) unfold follows in tt;
         };
       }
 
   pub conserved : Conserved i (balance p i any)
-  unfolding balance
+  unfolding balance drained
   conserved =
       let s = surfaced in
       let b = below_is in
-      let fast = flow_is limit i.hours t.overland it.hours s.overland
-        (lin (whole & s.soil.nonneg & s.gw.nonneg & s.to_ground.nonneg & s.to_inter.nonneg
-            & s.evaporated.nonneg & c) (reify atom) unfold follows in tt) in
-      let inter = flow_is limit i.hours t.to_inter it.hours s.to_inter
-        (lin (whole & s.soil.nonneg & s.gw.nonneg & s.to_ground.nonneg & s.overland.nonneg
-            & s.evaporated.nonneg & c) (reify atom) unfold follows in tt) in
-      let slow = flow_is limit i.hours _ it.hours b.out
-        (lin (whole & b.near.above & b.sm.nonneg & b.gw.nonneg & s.overland.nonneg & s.to_inter.nonneg
-            & s.evaporated.nonneg & c) (reify atom) unfold follows in tt) in
+      let fast = flow_is limit i.hours t.overland it.hours s.overland (
+        lin
+          (whole & s.soil.nonneg & s.gw.nonneg & s.to_ground.nonneg & s.to_inter.nonneg
+            & s.evaporated.nonneg & c)
+          (reify atom) unfold follows in tt) in
+      let inter = flow_is limit i.hours t.to_inter it.hours s.to_inter (
+        lin
+          (whole & s.soil.nonneg & s.gw.nonneg & s.to_ground.nonneg & s.overland.nonneg
+            & s.evaporated.nonneg & c)
+          (reify atom) unfold follows in tt) in
+      let slow = flow_is limit i.hours _ it.hours b.out (
+        lin
+          (whole & b.near.above & b.sm.nonneg & b.gw.nonneg & s.overland.nonneg & s.to_inter.nonneg
+            & s.evaporated.nonneg & c)
+          (reify atom) unfold follows in tt) in
       record {
         sm = b.sm;
         gw = b.gw;
@@ -237,11 +247,15 @@ mod _ (p : Soil) (i : Inputs) (any : Anything) (it : Reasonable p i) where
         base = slow.0;
         evaporated = s.evaporated;
         near = record {
-          above = lin (rain_is.1.above & s.near.above & b.near.above & fast.1.above & inter.1.above
-              & slow.1.above & rained.0 & it.sm.amount.nonneg & it.gw.amount.nonneg) (reify atom)
-            unfold follows in tt;
-          below = lin (rain_is.1.below & s.near.below & b.near.below & fast.1.below & inter.1.below
-              & slow.1.below & rained.0 & it.sm.amount.nonneg & it.gw.amount.nonneg) (reify atom)
-            unfold follows in tt;
+          above =
+              lin
+                (rain_is.1.above & s.near.above & b.near.above & fast.1.above & inter.1.above
+                  & slow.1.above & rained.0 & it.sm.amount.nonneg & it.gw.amount.nonneg)
+                (reify atom) unfold follows in tt;
+          below =
+              lin
+                (rain_is.1.below & s.near.below & b.near.below & fast.1.below & inter.1.below
+                  & slow.1.below & rained.0 & it.sm.amount.nonneg & it.gw.amount.nonneg)
+                (reify atom) unfold follows in tt;
         };
       }

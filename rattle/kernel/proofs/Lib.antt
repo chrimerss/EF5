@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Budget
+pub mod Code
+pub mod Steps
+pub mod Stages
+pub mod Surface
+pub mod Flow
+pub mod Balance
+pub mod Within
+pub mod Aquifer
+pub mod Top
+pub mod Cell
+pub from Rattle.kernel.crate.proofs.Aquifer use water-aquifer-returns-clause-splits
+pub from Rattle.kernel.crate.proofs.Cell use water-balance-returns-clause-conserves
+pub from Rattle.kernel.crate.proofs.Top use water-surface-returns-clause-splits
+pub from Rattle.kernel.crate.proofs.Within use
+    water-infiltrate-returns-clause-splits, water-infiltrate-returns-then-add-wm_max-clause-splits,
+    water-infiltrate-returns-then-not-held-wm-clause-splits,
+    water-infiltrate-returns-then-rain-room-clause-splits, water-within-returns

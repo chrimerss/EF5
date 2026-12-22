@@ -1,6 +1,7 @@
 -- What it means that the water balance of a cell conserves water.
 --
 -- `val` is the exact value of a float, as a fraction. Everything here is exact arithmetic on those.
+pub mod Model
 from Prim.Native.Nat use ◌^◌
 from RattleFloats.Ieee use Float
 from RattleFloats.Value use IsFinite, val
@@ -10,6 +11,11 @@ from reals.Rational.Rat use nat, ℚ, 𝟘, ◌*◌, ◌+◌, ◌//◌, ◌≤�
 pub record Amount (x : Float) : Type 0 where
   pub finite : IsFinite x
   pub nonneg : 𝟘 ≤ val x
+
+-- And so small that no sum of a few of them overflows.
+pub record Modest (x : Float) : Type 0 where
+  pub amount : Amount x
+  pub most : val x ≤ nat (2 ^ 90)
 
 -- And no more than 2 ^ 40, about a trillion mm.
 pub record Sane (x : Float) : Type 0 where
@@ -67,7 +73,9 @@ before i = val i.precip * val i.hours + val i.sm + val i.gw
 -- Where it is after the step.
 abbrev pub after : Inputs → Outputs → ℚ
 after i o =
-    val o.sm + val o.gw + val o.evaporated
+    val o.sm
+    + val o.gw
+    + val o.evaporated
     + (val o.fast + val o.inter + val o.base) * (nat 3600 * val i.hours)
 
 -- No water appears or disappears, but for one part in 2 ^ 20, and one part in 2 ^ 20 of a millimetre.

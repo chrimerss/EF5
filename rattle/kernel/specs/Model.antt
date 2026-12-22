@@ -1,0 +1,166 @@
+-- What `water.rt` computes, on floats that aren't NaNs. Whatever comes from `powf`, `exp` or a division is an
+-- argument here, about which nothing is assumed.
+from Rattle.kernel.specs use Inputs, Outputs, Soil
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, binary64, fin
+from RattleIntegers.Integer use pos
+from std.Bool use Bool, cond, false
+
+abbrev pub zero : Float
+zero = fin false 0 (pos 0)
+
+abbrev pub wide : Float → Float
+wide = F.rounded binary64
+
+abbrev pub narrow : Float → Float
+narrow = F.rounded binary32
+
+abbrev pub plus : Float → Float → Float
+plus = F.add binary64
+
+abbrev pub less : Float → Float → Float
+less = F.sub binary64
+
+-- `x`, but at least 0 and at most `most`.
+unfoldable pub within : Float → Float → Float
+within x most = cond (F.lt zero x) (cond (F.lt x most) x most) zero
+
+-- ---- Stores that can't hold more than `most`
+
+unfoldable pub held : (most x : Float) → Float
+held most x = cond (F.lt most x) most x
+
+unfoldable pub excess : (most x : Float) → Float
+excess most x = cond (F.lt most x) (wide (F.sub binary32 x most)) zero
+
+-- What still fits in the soil.
+unfoldable pub room : (wm h : Float) → Float
+room wm h = wide (F.sub binary32 wm h)
+
+-- What the soil holds after `rain`, and what runs off. `into` and `full` are what the curve gives.
+unfoldable pub taken : (wm h rain into : Float) (full : Bool) → Float × Float
+taken wm h rain into full =
+    cond (F.lt h wm)
+      (cond full
+        (cond (F.lt rain (room wm h)) (plus (wide h) rain, zero) (wide wm, less rain (room wm h)))
+        (plus (wide h) (within into rain), less rain (within into rain)))
+      (wide h, rain)
+
+-- ---- Rain and evaporation
+
+-- What powers, divisions and the comparison with the curve give.
+pub record Unknown : Type 0 where
+  pub soaks : Float
+  pub into : Float
+  pub can : Float
+  pub from_soil : Float
+  pub from_ground : Float
+  pub full : Bool
+
+pub record Surface : Type 0 where
+  pub soil : Float
+  pub gw : Float
+  pub overland : Float
+  pub to_ground : Float
+  pub to_inter : Float
+  pub evaporated : Float
+
+mod _ (wm sm gw rain demand : Float) (u : Unknown) where
+  abbrev pub net : Float
+  net = less rain demand
+
+  abbrev pub soaked : Float
+  soaked = within u.soaks net
+
+  abbrev pub split : Float × Float
+  split = taken wm (held wm sm) soaked u.into u.full
+
+  abbrev pub ground : Float
+  ground = within u.can split.1
+
+  unfoldable pub wet : Surface
+  wet = record {
+    soil = split.0;
+    gw = gw;
+    overland = plus (less net soaked) (excess wm sm);
+    to_ground = ground;
+    to_inter = less split.1 ground;
+    evaporated = demand;
+  }
+
+  abbrev pub from_soil : Float
+  from_soil = within u.from_soil (wide (held wm sm))
+
+  abbrev pub from_ground : Float
+  from_ground = within u.from_ground (wide gw)
+
+  unfoldable pub dry : Surface
+  dry = record {
+    soil = less (wide (held wm sm)) from_soil;
+    gw = narrow (less (wide gw) from_ground);
+    overland = excess wm sm;
+    to_ground = zero;
+    to_inter = zero;
+    evaporated = plus (plus rain from_soil) from_ground;
+  }
+
+  unfoldable pub surface : Surface
+  surface = cond (F.lt demand rain) wet dry
+
+-- ---- The aquifer: what it holds, and what leaves it
+
+unfoldable pub drained : (most gw base : Float) → Float × Float
+drained most gw base =
+    let b = within base (wide (held most gw)) in
+    (narrow (less (wide (held most gw)) b), plus (excess most gw) b)
+
+-- ---- Flows in mm/s
+
+-- 3600
+abbrev pub per_hour : Float
+per_hour = fin false 225 (pos 4)
+
+unfoldable pub seconds : Float → Float
+seconds hours = wide (F.mul binary32 hours per_hour)
+
+unfoldable pub flow : (hours amount : Float) → Float
+flow hours amount = narrow (F.div binary64 amount (seconds hours))
+
+-- ---- The whole step
+
+pub record Anything : Type 0 where
+  pub surface : Unknown
+  pub drain : Float
+  pub base : Float
+
+mod _ (p : Soil) (i : Inputs) (any : Anything) where
+  abbrev pub rain : Float
+  rain = wide (F.mul binary32 i.precip i.hours)
+
+  abbrev pub demand : Float
+  demand = F.mul binary64 (wide (F.mul binary32 i.pet i.hours)) (wide p.ke)
+
+  abbrev pub top : Surface
+  top = surface p.wm i.sm i.gw rain demand any.surface
+
+  abbrev pub leaves : Float
+  leaves = within any.drain top.soil
+
+  abbrev pub filled : Float
+  filled = narrow (plus (wide top.gw) (plus top.to_ground leaves))
+
+  abbrev pub base : Float
+  base = within any.base (wide (held p.hmaxaq filled))
+
+  abbrev pub aquifer : Float × Float
+  aquifer = drained p.hmaxaq filled any.base
+
+  unfoldable pub balance : Outputs
+  balance = record {
+    sm = narrow (less top.soil leaves);
+    gw = aquifer.0;
+    fast = flow i.hours top.overland;
+    inter = flow i.hours top.to_inter;
+    base = flow i.hours aquifer.1;
+    evaporated = top.evaporated;
+  }

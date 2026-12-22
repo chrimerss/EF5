@@ -1,83 +1,21 @@
 -- The surface stage: rain, evaporation, and what the soil can't hold.
 from Prim.Native.Nat use ◌^◌
+from Rattle.kernel.crate.proofs.Budget use tiny
+from Rattle.kernel.crate.proofs.Stages use
+    Amount-zero, Split, amount_of_is, amount_of_limited, cost_nonneg, held_is, taken_is
+from Rattle.kernel.crate.proofs.Steps use Limit, add_is, cast_is, cost, sub_is, val-zero, within_is
+from Rattle.kernel.specs use Amount, Near
+from Rattle.kernel.specs.Model use
+    Surface, Unknown, dry, excess, held, less, split, surface, wet, wide, within
 use RattleFloats.Ieee as F
 from RattleFloats.Ieee use Float, binary32, binary64
 from RattleFloats.Proofs.Bounds use T_of_true
 from RattleFloats.Proofs.FloatOps use lt_iff
 from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
 from RattleFloats.Value use val
-from Rattle.kernel.specs use Amount, Near
-from Rattle.kernel.crate.proofs.Budget use tiny
-from Rattle.kernel.crate.proofs.Steps use
-    Limit, add_is, cast_is, cost, sub_is, val-zero, within, within_is, zero
-from Rattle.kernel.crate.proofs.Stages use
-    Amount-zero, Split, amount_of_is, amount_of_limited, cost_nonneg, excess, held,
-    held_is, less, narrow, plus, taken, taken_is, wide
 from reals.Rational.Rat use nat, ℚ, 𝟘, ◌*◌, ◌+◌, ◌≤◌
 from std.Bool use Bool, cond, false, true
 from std.Path use refl, ◌≡◌
-
--- What powers, divisions and the comparison with the curve give. The proof asks nothing of them.
-pub record Unknown : Type 0 where
-  pub soaks : Float
-  pub into : Float
-  pub can : Float
-  pub from_soil : Float
-  pub from_ground : Float
-  pub full : Bool
-
-pub record Surface : Type 0 where
-  pub soil : Float
-  pub gw : Float
-  pub overland : Float
-  pub to_ground : Float
-  pub to_inter : Float
-  pub evaporated : Float
-
-mod _ (wm sm gw rain demand : Float) (u : Unknown) where
-  abbrev h : Float
-  h = held wm sm
-
-  abbrev net : Float
-  net = less rain demand
-
-  abbrev soaked : Float
-  soaked = within u.soaks net
-
-  abbrev split : Float × Float
-  split = taken wm h soaked u.into u.full
-
-  abbrev ground : Float
-  ground = within u.can split.1
-
-  unfoldable pub wet : Surface
-  wet = record {
-    soil = split.0;
-    gw = gw;
-    overland = plus (less net soaked) (excess wm sm);
-    to_ground = ground;
-    to_inter = less split.1 ground;
-    evaporated = demand;
-  }
-
-  abbrev from_soil : Float
-  from_soil = within u.from_soil (wide h)
-
-  abbrev from_ground : Float
-  from_ground = within u.from_ground (wide gw)
-
-  unfoldable pub dry : Surface
-  dry = record {
-    soil = less (wide h) from_soil;
-    gw = narrow (less (wide gw) from_ground);
-    overland = excess wm sm;
-    to_ground = zero;
-    to_inter = zero;
-    evaporated = plus (plus rain from_soil) from_ground;
-  }
-
-  unfoldable pub surface : Surface
-  surface = cond (F.lt demand rain) wet dry
 
 abbrev pub total : Surface → ℚ
 total s =
@@ -102,52 +40,77 @@ pub record Given (M : ℚ) (wm sm gw rain demand : Float) : Type 0 where
   pub demand_is : F.lt demand rain ≡ true → Amount demand
   pub fits : val sm + val gw + val rain + nat 40 * cost M ≤ M
 
+-- What is computed on the way when it rains more than evaporates: by how much, what of that isn't soaked up,
+-- and what runs off
+pub record Between (wm sm gw rain demand : Float) (u : Unknown) : Type 0 where
+  pub net : Amount (less rain demand)
+  pub over : Amount (less (less rain demand) (within u.soaks (less rain demand)))
+  pub runoff : Amount (split wm sm gw rain demand u).1
+
 mod _ {M : ℚ} (limit : Limit M) (wm sm gw rain demand : Float) (u : Unknown)
     (it : Given M wm sm gw rain demand) where
   c : 𝟘 ≤ cost M
   c = cost_nonneg limit
 
   top : Split (cost M + tiny (cost M)) (held wm sm) (excess wm sm) (val sm)
-  top = held_is limit wm sm it.wm_is it.sm_is
-    (lin (it.fits & it.gw_is.nonneg & it.rain_is.nonneg & c) (reify atom) unfold follows in tt)
+  top =
+      held_is limit wm sm it.wm_is it.sm_is
+        (lin (it.fits & it.gw_is.nonneg & it.rain_is.nonneg & c) (reify atom) unfold follows in tt)
 
   abbrev most_error : ℚ
   most_error = nat 2 * cost M + nat 10 * tiny (cost M)
 
-  wet_is : F.lt demand rain ≡ true → Balanced most_error (wet wm sm gw rain demand u) (val sm + val gw + val rain)
+  pub wet_is :
+      F.lt demand rain ≡ true
+      → Balanced most_error (wet wm sm gw rain demand u) (val sm + val gw + val rain)
+        × Between wm sm gw rain demand u
   unfolding wet
   wet_is test =
       let demand_is = it.demand_is test in
       let more = (lt_iff demand rain demand_is.finite it.rain_is.finite).0 (T_of_true _ test) in
-      let net = sub_is limit binary64 rain demand it.rain_is.finite demand_is.finite
-        (lin more (reify atom) unfold follows in tt)
-        (lin (demand_is.nonneg & it.fits & it.sm_is.nonneg & it.gw_is.nonneg & c) (reify atom)
-          unfold follows in tt) in
+      let net =
+        sub_is limit binary64 rain demand it.rain_is.finite demand_is.finite
+          (lin more (reify atom) unfold follows in tt)
+          (lin (demand_is.nonneg & it.fits & it.sm_is.nonneg & it.gw_is.nonneg & c) (reify atom)
+            unfold follows in tt) in
       let soaked = within_is u.soaks (less rain demand) net.finite net.nonneg in
-      let over = sub_is limit binary64 (less rain demand) (within u.soaks (less rain demand))
-        net.finite soaked.finite (lin soaked.most (reify atom) unfold follows in tt)
-        (lin (net.near.above & soaked.nonneg & demand_is.nonneg & it.fits & it.sm_is.nonneg & it.gw_is.nonneg & c)
-          (reify atom) unfold follows in tt) in
-      let split = taken_is limit wm (held wm sm) (within u.soaks (less rain demand)) u.into u.full
-        it.wm_is it.wm_most (record {
-          held_is = top.first;
-          rain_is = amount_of_limited soaked;
-          fits =
-              lin (top.near.above & top.second.nonneg & soaked.most & net.near.above & demand_is.nonneg
-                  & it.gw_is.nonneg & it.fits & c) (reify atom) unfold follows in tt;
-        }) in
+      let over =
+        sub_is limit binary64 (less rain demand) (within u.soaks (less rain demand)) net.finite
+          soaked.finite (lin soaked.most (reify atom) unfold follows in tt)
+          (lin
+            (net.near.above & soaked.nonneg & demand_is.nonneg & it.fits & it.sm_is.nonneg
+              & it.gw_is.nonneg & c)
+            (reify atom) unfold follows in tt) in
+      let split =
+        taken_is limit wm (held wm sm) (within u.soaks (less rain demand)) u.into u.full it.wm_is
+          it.wm_most
+          (record {
+            held_is = top.first;
+            rain_is = amount_of_limited soaked;
+            fits =
+                lin
+                  (top.near.above & top.second.nonneg & soaked.most & net.near.above
+                    & demand_is.nonneg & it.gw_is.nonneg & it.fits & c)
+                  (reify atom) unfold follows in tt;
+          }) in
       let runoff = split.second in
       let ground = within_is u.can _ runoff.finite runoff.nonneg in
-      let inter = sub_is limit binary64 _ _ runoff.finite ground.finite
-        (lin ground.most (reify atom) unfold follows in tt)
-        (lin (ground.nonneg & split.near.above & split.first.nonneg & top.near.above & top.second.nonneg
-            & soaked.most & net.near.above & demand_is.nonneg & it.gw_is.nonneg & it.fits & c)
-          (reify atom) unfold follows in tt) in
-      let overland = add_is limit binary64 _ _ over.finite top.second.finite
-        (lin (over.nonneg & top.second.nonneg) (reify atom) unfold follows in tt)
-        (lin (over.near.above & net.near.above & soaked.nonneg & top.near.above & top.first.nonneg
-            & demand_is.nonneg & it.gw_is.nonneg & it.fits & c) (reify atom) unfold follows in tt) in
-      record {
+      let inter =
+        sub_is limit binary64 _ _ runoff.finite ground.finite
+          (lin ground.most (reify atom) unfold follows in tt)
+          (lin
+            (ground.nonneg & split.near.above & split.first.nonneg & top.near.above
+              & top.second.nonneg & soaked.most & net.near.above & demand_is.nonneg
+              & it.gw_is.nonneg & it.fits & c)
+            (reify atom) unfold follows in tt) in
+      let overland =
+        add_is limit binary64 _ _ over.finite top.second.finite
+          (lin (over.nonneg & top.second.nonneg) (reify atom) unfold follows in tt)
+          (lin
+            (over.near.above & net.near.above & soaked.nonneg & top.near.above & top.first.nonneg
+              & demand_is.nonneg & it.gw_is.nonneg & it.fits & c)
+            (reify atom) unfold follows in tt) in
+      (record {
         soil = split.first;
         gw = it.gw_is;
         overland = amount_of_is overland;
@@ -155,42 +118,64 @@ mod _ {M : ℚ} (limit : Limit M) (wm sm gw rain demand : Float) (u : Unknown)
         to_inter = amount_of_is inter;
         evaporated = demand_is;
         near = record {
-          above = lin (net.near.above & over.near.above & split.near.above & inter.near.above
-              & overland.near.above & top.near.above & c) (reify atom) unfold follows in tt;
-          below = lin (net.near.below & over.near.below & split.near.below & inter.near.below
-              & overland.near.below & top.near.below & c) (reify atom) unfold follows in tt;
+          above =
+              lin
+                (net.near.above & over.near.above & split.near.above & inter.near.above
+                  & overland.near.above & top.near.above & c)
+                (reify atom) unfold follows in tt;
+          below =
+              lin
+                (net.near.below & over.near.below & split.near.below & inter.near.below
+                  & overland.near.below & top.near.below & c)
+                (reify atom) unfold follows in tt;
         };
-      }
+      },
+        record { net = amount_of_is net; over = amount_of_is over; runoff = split.second })
 
   dry_is : Balanced most_error (dry wm sm gw rain demand u) (val sm + val gw + val rain)
   unfolding dry
   dry_is =
-      let soil = cast_is limit binary64 (held wm sm) top.first.finite top.first.nonneg
-        (lin (top.near.above & top.second.nonneg & it.fits & it.rain_is.nonneg & it.gw_is.nonneg & c)
+      let soil = cast_is limit binary64 (held wm sm) top.first.finite top.first.nonneg (
+        lin (top.near.above & top.second.nonneg & it.fits & it.rain_is.nonneg & it.gw_is.nonneg & c)
           (reify atom) unfold follows in tt) in
       let from_soil = within_is u.from_soil (wide (held wm sm)) soil.finite soil.nonneg in
-      let kept = sub_is limit binary64 _ _ soil.finite from_soil.finite
-        (lin from_soil.most (reify atom) unfold follows in tt)
-        (lin (from_soil.nonneg & soil.near.above & top.near.above & top.second.nonneg & it.fits
-            & it.rain_is.nonneg & it.gw_is.nonneg & c) (reify atom) unfold follows in tt) in
-      let ground = cast_is limit binary64 gw it.gw_is.finite it.gw_is.nonneg
-        (lin (it.fits & it.rain_is.nonneg & it.sm_is.nonneg & c) (reify atom) unfold follows in tt) in
+      let kept =
+        sub_is limit binary64 _ _ soil.finite from_soil.finite
+          (lin from_soil.most (reify atom) unfold follows in tt)
+          (lin
+            (from_soil.nonneg & soil.near.above & top.near.above & top.second.nonneg & it.fits
+              & it.rain_is.nonneg & it.gw_is.nonneg & c)
+            (reify atom) unfold follows in tt) in
+      let ground = cast_is limit binary64 gw it.gw_is.finite it.gw_is.nonneg (
+        lin (it.fits & it.rain_is.nonneg & it.sm_is.nonneg & c) (reify atom)
+          unfold follows in tt) in
       let from_ground = within_is u.from_ground (wide gw) ground.finite ground.nonneg in
-      let left = sub_is limit binary64 _ _ ground.finite from_ground.finite
-        (lin from_ground.most (reify atom) unfold follows in tt)
-        (lin (from_ground.nonneg & ground.near.above & it.fits & it.rain_is.nonneg & it.sm_is.nonneg & c)
+      let left =
+        sub_is limit binary64 _ _ ground.finite from_ground.finite
+          (lin from_ground.most (reify atom) unfold follows in tt)
+          (lin
+            (from_ground.nonneg & ground.near.above & it.fits & it.rain_is.nonneg & it.sm_is.nonneg
+              & c)
+            (reify atom) unfold follows in tt) in
+      let gw' = cast_is limit binary32 _ left.finite left.nonneg (
+        lin
+          (left.near.above & from_ground.nonneg & ground.near.above & it.fits & it.rain_is.nonneg
+            & it.sm_is.nonneg & c)
           (reify atom) unfold follows in tt) in
-      let gw' = cast_is limit binary32 _ left.finite left.nonneg
-        (lin (left.near.above & from_ground.nonneg & ground.near.above & it.fits & it.rain_is.nonneg
-            & it.sm_is.nonneg & c) (reify atom) unfold follows in tt) in
-      let first = add_is limit binary64 rain _ it.rain_is.finite from_soil.finite
-        (lin (it.rain_is.nonneg & from_soil.nonneg) (reify atom) unfold follows in tt)
-        (lin (from_soil.most & soil.near.above & top.near.above & top.second.nonneg & it.gw_is.nonneg
-            & it.fits & c) (reify atom) unfold follows in tt) in
-      let all = add_is limit binary64 _ _ first.finite from_ground.finite
-        (lin (first.nonneg & from_ground.nonneg) (reify atom) unfold follows in tt)
-        (lin (first.near.above & from_soil.most & soil.near.above & top.near.above & top.second.nonneg
-            & from_ground.most & ground.near.above & it.fits & c) (reify atom) unfold follows in tt) in
+      let first =
+        add_is limit binary64 rain _ it.rain_is.finite from_soil.finite
+          (lin (it.rain_is.nonneg & from_soil.nonneg) (reify atom) unfold follows in tt)
+          (lin
+            (from_soil.most & soil.near.above & top.near.above & top.second.nonneg & it.gw_is.nonneg
+              & it.fits & c)
+            (reify atom) unfold follows in tt) in
+      let all =
+        add_is limit binary64 _ _ first.finite from_ground.finite
+          (lin (first.nonneg & from_ground.nonneg) (reify atom) unfold follows in tt)
+          (lin
+            (first.near.above & from_soil.most & soil.near.above & top.near.above
+              & top.second.nonneg & from_ground.most & ground.near.above & it.fits & c)
+            (reify atom) unfold follows in tt) in
       record {
         soil = amount_of_is kept;
         gw = amount_of_is gw';
@@ -199,24 +184,33 @@ mod _ {M : ℚ} (limit : Limit M) (wm sm gw rain demand : Float) (u : Unknown)
         to_inter = Amount-zero;
         evaporated = amount_of_is all;
         near = record {
-          above = lin (soil.near.above & kept.near.above & ground.near.above & left.near.above
-              & gw'.near.above & first.near.above & all.near.above & top.near.above & val-zero & c)
-            (reify atom) unfold follows in tt;
-          below = lin (soil.near.below & kept.near.below & ground.near.below & left.near.below
-              & gw'.near.below & first.near.below & all.near.below & top.near.below & val-zero & c)
-            (reify atom) unfold follows in tt;
+          above =
+              lin
+                (soil.near.above & kept.near.above & ground.near.above & left.near.above
+                  & gw'.near.above & first.near.above & all.near.above & top.near.above & val-zero
+                  & c)
+                (reify atom) unfold follows in tt;
+          below =
+              lin
+                (soil.near.below & kept.near.below & ground.near.below & left.near.below
+                  & gw'.near.below & first.near.below & all.near.below & top.near.below & val-zero
+                  & c)
+                (reify atom) unfold follows in tt;
         };
       }
 
   pub surface_is :
-      Balanced (nat 2 * cost M + nat 10 * tiny (cost M)) (surface wm sm gw rain demand u)
+      Balanced
+        (nat 2 * cost M + nat 10 * tiny (cost M))
+        (surface wm sm gw rain demand u)
         (val sm + val gw + val rain)
   unfolding surface
   surface_is = go (F.lt demand rain) refl
     where
-      go : (b : Bool) → F.lt demand rain ≡ b
+      go : (b : Bool)
+          → F.lt demand rain ≡ b
           → Balanced most_error
               (cond b (wet wm sm gw rain demand u) (dry wm sm gw rain demand u))
               (val sm + val gw + val rain)
-      go true test = wet_is test
+      go true test = (wet_is test).0
       go false _ = dry_is

@@ -1,0 +1,232 @@
+-- From what Rattle says of an operation in the Rust dialect to the operation itself.
+--
+-- There a result may be any NaN, so Rattle only gives `canonicalize r ≡ add f (rounded f x) (rounded f y)`.
+-- If that sum is a number, r is the sum itself.
+from Rattle.kernel.specs use Amount
+from Rattle.kernel.specs.Model use excess, held, less, plus, room, taken, wide, within, zero
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, Format, binary32, binary64, canonicalize, fin, fits, inf, nan
+from RattleFloats.Proofs.Narrowing use widened
+from RattleFloats.Proofs.Shapes use round_snaps
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use IsFinite
+from RattleIeee.Float use is_nan
+from RattleSep.Proofs.Ieee.Class use NotZero, finite_no_nan, is_finite, is_infinite, is_zero
+from RattleSep.Proofs.Ieee.Fits use down_pos
+from RattleSep.Proofs.Ieee.Nan use
+    div_finite_nonzero, finite_mul_finite, is_nan-add, is_nan-round, is_nan-sub
+from RattleSep.Proofs.Ieee.Numbers use is_false
+from std.Bool use cond, false, true
+from std.Path use ap, refl, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Number : Float → Type 0
+Number x = is_nan x ≡ false
+
+pub number : (x : Float) → IsFinite x → Number x
+number (fin _ _ _) _ = refl
+number (inf _) never = absurd never
+number (nan _ _ _) never = absurd never
+
+-- A number is its own rounding.
+pub kept : (f : Format) (x : Float) → T (fits f x) → Number x → F.rounded f x ≡ x
+kept f (fin s m e) held _ = round_snaps f s m e _ _ held (down_pos e) omega
+kept _ (inf _) _ _ = refl
+kept _ (nan _ _ _) _ is = grind_qf only is
+
+-- The only float that is a given number is that number.
+pub same : (r s : Float) → canonicalize r ≡ s → Number s → r ≡ s
+same (fin _ _ _) _ is _ = is
+same (inf _) _ is _ = is
+same (nan _ _ _) s is it = grind_qf only (ap is_nan is, it)
+
+-- ---- Which results are numbers
+
+mod _ (f : Format) where
+  unfolding is_infinite is_zero
+
+  pub add_finite : (x y : Float) → IsFinite x → Number y → Number (F.add f x y)
+  add_finite (fin a b c) (fin a' b' c') _ _ = is_nan-add f (fin a b c) (fin a' b' c')
+  add_finite (fin a b c) (inf s) _ _ = is_nan-add f (fin a b c) (inf s)
+  add_finite (fin _ _ _) (nan _ _ _) _ is = grind_qf only is
+  add_finite (inf _) _ never _ = absurd never
+  add_finite (nan _ _ _) _ never _ = absurd never
+
+  pub finite_added : (x y : Float) → Number x → IsFinite y → Number (F.add f x y)
+  finite_added (fin a b c) (fin a' b' c') _ _ = is_nan-add f (fin a b c) (fin a' b' c')
+  finite_added (inf s) (fin a b c) _ _ = is_nan-add f (inf s) (fin a b c)
+  finite_added (nan _ _ _) (fin _ _ _) is _ = grind_qf only is
+  finite_added _ (inf _) _ never = absurd never
+  finite_added _ (nan _ _ _) _ never = absurd never
+
+  pub sub_finite : (x y : Float) → IsFinite x → Number y → Number (F.sub f x y)
+  sub_finite (fin a b c) (fin a' b' c') _ _ = is_nan-sub f (fin a b c) (fin a' b' c')
+  sub_finite (fin a b c) (inf s) _ _ = is_nan-sub f (fin a b c) (inf s)
+  sub_finite (fin _ _ _) (nan _ _ _) _ is = grind_qf only is
+  sub_finite (inf _) _ never _ = absurd never
+  sub_finite (nan _ _ _) _ never _ = absurd never
+
+  pub cast_number : (x : Float) → Number x → Number (F.rounded f x)
+  cast_number (fin _ _ _) _ = is_nan-round f _ _ _
+  cast_number (inf _) _ = refl
+  cast_number (nan _ _ _) is = grind_qf only is
+
+  pub cast_of_number : (x : Float) → IsFinite (F.rounded f x) → Number x
+  cast_of_number (fin _ _ _) _ = refl
+  cast_of_number (inf _) _ = refl
+  cast_of_number (nan _ _ _) never = absurd never
+
+  pub mul_number : (x y : Float) → IsFinite x → IsFinite y → Number (F.mul f x y)
+  unfolding is_finite
+  mul_number x y x_fin y_fin = is_false _ (finite_mul_finite f x y x_fin y_fin)
+
+  pub div_number : (x y : Float) → IsFinite x → IsFinite y → NotZero y → Number (F.div f x y)
+  unfolding is_finite
+  div_number x y x_fin y_fin nonzero =
+      is_false _ (div_finite_nonzero f x y (finite_no_nan x x_fin) y_fin nonzero)
+
+-- ---- What the code's results are
+
+mod _ (f : Format) {x y r : Float} (x_held : T (fits f x)) (y_held : T (fits f y)) (x_is : Number x)
+    (y_is : Number y) where
+  pub added :
+      Number (F.add f x y)
+      → canonicalize r ≡ F.add f (F.rounded f x) (F.rounded f y)
+      → r ≡ F.add f x y
+  added it is = same r _ (is ∙ λ i. F.add f (kept f x x_held x_is i) (kept f y y_held y_is i)) it
+
+  pub subtracted :
+      Number (F.sub f x y)
+      → canonicalize r ≡ F.sub f (F.rounded f x) (F.rounded f y)
+      → r ≡ F.sub f x y
+  subtracted it is =
+      same r _ (is ∙ λ i. F.sub f (kept f x x_held x_is i) (kept f y y_held y_is i)) it
+
+  pub multiplied :
+      Number (F.mul f x y)
+      → canonicalize r ≡ F.mul f (F.rounded f x) (F.rounded f y)
+      → r ≡ F.mul f x y
+  multiplied it is =
+      same r _ (is ∙ λ i. F.mul f (kept f x x_held x_is i) (kept f y y_held y_is i)) it
+
+  pub divided :
+      Number (F.div f x y)
+      → canonicalize r ≡ F.div f (F.rounded f x) (F.rounded f y)
+      → r ≡ F.div f x y
+  divided it is = same r _ (is ∙ λ i. F.div f (kept f x x_held x_is i) (kept f y y_held y_is i)) it
+
+pub cast :
+    (f : Format) {x r : Float} → Number x → canonicalize r ≡ F.rounded f x → r ≡ F.rounded f x
+cast f {x} {r} x_is is = same r _ is (cast_number f x x_is)
+
+-- An f32 is an f64 too.
+pub widens : (x : Float) → T (fits binary32 x) → Number x → wide x ≡ x
+widens (fin s m e) held _ = widened (fin s m e) held
+widens (inf _) _ _ = refl
+widens (nan _ _ _) _ is = grind_qf only is
+
+pub wide_finite : (x : Float) → T (fits binary32 x) → IsFinite x → IsFinite (wide x)
+wide_finite x held it = subst⁻¹ IsFinite (widens x held (number x it)) it
+
+-- ---- What a store holds, and what doesn't fit
+
+pub held_amount : (most x : Float) → Amount most → Amount x → Amount (held most x)
+unfolding held
+held_amount most x most_is x_is = elim (F.lt most x) as (λ b. Amount (cond b most x)) [
+  | true ↦ most_is
+  | false ↦ x_is
+]
+
+mod _ {most x : Float} where
+  pub held-over : F.lt most x ≡ true → held most x ≡ most
+  unfolding held
+  held-over test = ap (λ b. cond b most x) test
+
+  pub held-under : F.lt most x ≡ false → held most x ≡ x
+  unfolding held
+  held-under test = ap (λ b. cond b most x) test
+
+  pub excess-over : F.lt most x ≡ true → excess most x ≡ wide (F.sub binary32 x most)
+  unfolding excess
+  excess-over test = ap (λ b. cond b (wide (F.sub binary32 x most)) zero) test
+
+  pub excess-under : F.lt most x ≡ false → excess most x ≡ zero
+  unfolding excess
+  excess-under test = ap (λ b. cond b (wide (F.sub binary32 x most)) zero) test
+
+-- What the code finds for the excess.
+pub spilled : {most x r c : Float}
+    → T (fits binary32 most)
+    → T (fits binary32 x)
+    → Amount most
+    → Amount x
+    → F.lt most x ≡ true
+    → canonicalize r ≡ F.sub binary32 (F.rounded binary32 x) (F.rounded binary32 most)
+    → canonicalize c ≡ F.rounded binary64 r
+    → c ≡ excess most x
+spilled {most} {x} most_held x_held most_is x_is test r_is c_is =
+    let it = sub_finite binary32 x most x_is.finite (number _ most_is.finite) in
+    let gap =
+      subtracted binary32 x_held most_held (number _ x_is.finite) (number _ most_is.finite) it
+        r_is in
+    cast binary64 (subst⁻¹ (λ y. Number y) gap it) c_is ∙ ap wide gap ∙ sym (excess-over test)
+
+pub excess-number : (most x : Float) → Amount most → Amount x → Number (excess most x)
+unfolding excess
+excess-number most x most_is x_is =
+    elim (F.lt most x) as (λ b. Number (cond b (wide (F.sub binary32 x most)) zero)) [
+      | true ↦
+          cast_number binary64 _ (sub_finite binary32 x most x_is.finite (number _ most_is.finite))
+      | false ↦ refl
+    ]
+
+-- ---- The branches of `taken`
+
+mod _ (wm h rain into : Float) where
+  pub taken-full : F.lt h wm ≡ false → taken wm h rain into false ≡ (wide h, rain)
+  unfolding taken
+  taken-full test =
+      ap
+        (λ b.
+          cond b (plus (wide h) (within into rain), less rain (within into rain)) (wide h, rain))
+        test
+
+  pub taken-spare :
+      F.lt h wm ≡ true
+      → F.lt rain (room wm h) ≡ true
+      → taken wm h rain into true ≡ (plus (wide h) rain, zero)
+  unfolding taken
+  taken-spare test fits =
+      ap
+        (λ b.
+          cond b
+            (cond (F.lt rain (room wm h)) (plus (wide h) rain, zero)
+              (wide wm, less rain (room wm h)))
+            (wide h, rain))
+        test
+      ∙ ap (λ b. cond b (plus (wide h) rain, zero) (wide wm, less rain (room wm h))) fits
+
+  pub taken-over :
+      F.lt h wm ≡ true
+      → F.lt rain (room wm h) ≡ false
+      → taken wm h rain into true ≡ (wide wm, less rain (room wm h))
+  unfolding taken
+  taken-over test fits =
+      ap
+        (λ b.
+          cond b
+            (cond (F.lt rain (room wm h)) (plus (wide h) rain, zero)
+              (wide wm, less rain (room wm h)))
+            (wide h, rain))
+        test
+      ∙ ap (λ b. cond b (plus (wide h) rain, zero) (wide wm, less rain (room wm h))) fits
+
+  pub taken-into :
+      F.lt h wm ≡ true
+      → taken wm h rain into false
+        ≡ (plus (wide h) (within into rain), less rain (within into rain))
+  unfolding taken
+  taken-into test =
+      ap
+        (λ b.
+          cond b (plus (wide h) (within into rain), less rain (within into rain)) (wide h, rain))
+        test

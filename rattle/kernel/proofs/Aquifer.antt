@@ -1,0 +1,59 @@
+-- `aquifer` computes what the model does.
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod Aquifer ⦃this_target : ThisTarget⦄ where
+from Rattle.kernel.crate.needs use water-aquifer-returns-clause-splits-goal
+from Rattle.kernel.crate.proofs.Code use
+    Number, added, cast, excess-number, excess-under, finite_added, held-over, held-under,
+    held_amount, number, spilled, sub_finite, subtracted, wide_finite
+from Rattle.kernel.crate.proofs.Stages use wide_nonneg
+from Rattle.kernel.crate.proofs.Steps use within_is
+from Rattle.kernel.specs.Model use drained, excess, held, less, narrow, plus, wide, within
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use binary32, binary64, fits
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use IsFinite
+from std.Path use ap, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+pub water-aquifer-returns-clause-splits {𝓁} : water-aquifer-returns-clause-splits-goal {𝓁}
+unfolding drained
+water-aquifer-returns-clause-splits known most_is gw_is =
+    let most = known.args.p.now.hmaxaq in
+    let gw = known.args.gw in
+    let store : known.if-gw-hmaxaq.value-field-0 ≡ held most gw = elim known.if-gw-hmaxaq.branch [
+      | inl way ↦ way.value-field-0-is ∙ sym (held-over way.if-gw-hmaxaq.is)
+      | inr way ↦ way.value-field-0-is ∙ sym (held-under way.if-gw-hmaxaq.is)
+    ] in
+    let spill : known.if-gw-hmaxaq.value-field-1 ≡ excess most gw = elim known.if-gw-hmaxaq.branch [
+      | inl way ↦
+          way.value-field-1-is
+          ∙ spilled known.ranges.p-hmaxaq.0 known.ranges.gw.0 most_is gw_is way.if-gw-hmaxaq.is
+              way.sub.ensures.value way.cast.ensures.value
+      | inr way ↦ way.value-field-1-is ∙ sym (excess-under way.if-gw-hmaxaq.is)
+    ] in
+    let amount = held_amount most gw most_is gw_is in
+    let store_fin = subst⁻¹ IsFinite store amount.finite in
+    let held_fits = subst (λ x. T (fits binary32 x)) store known.ranges-held.held.0 in
+    let wide_fin = wide_finite _ held_fits amount.finite in
+    let start = cast binary64 (number _ store_fin) known.cast-2.ensures.value ∙ ap wide store in
+    let start' = cast binary64 (number _ store_fin) known.cast-3.ensures.value ∙ ap wide store in
+    let flows = known.within-base.ensures.value ∙ ap (within known.cast-base.result) start in
+    let flows_fin =
+      subst⁻¹ IsFinite flows
+        (within_is known.cast-base.result _ wide_fin (wide_nonneg _ held_fits amount)).finite in
+    let left_number =
+      sub_finite binary64 _ _ (subst⁻¹ IsFinite start' wide_fin) (number _ flows_fin) in
+    let left =
+      subtracted binary64 known.cast-3.range.0 known.within-base.range.0
+        (number _ (subst⁻¹ IsFinite start' wide_fin)) (number _ flows_fin) left_number
+        known.sub-3.ensures.value in
+    let rest =
+      cast binary32 (subst⁻¹ (λ x. Number x) left left_number) known.cast-4.ensures.value
+      ∙ ap narrow left
+      ∙ λ i. narrow (less (start' i) (flows i)) in
+    let spill_number = subst⁻¹ (λ x. Number x) spill (excess-number most gw most_is gw_is) in
+    let out =
+      added binary64 known.ranges-spill.spill.0 known.within-base.range.0 spill_number
+        (number _ flows_fin) (finite_added binary64 _ _ spill_number flows_fin)
+        known.add.ensures.value
+      ∙ λ i. plus (spill i) (flows i) in
+    (known.cast-base.result, λ i. (rest i, out i))

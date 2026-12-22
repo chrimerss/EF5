@@ -1,0 +1,198 @@
+-- `balance` computes what the model does, so it conserves water.
+from RattleGenerated.Prelude use ThisTarget
+mod Cell ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌^◌
+from Rattle.kernel.crate.needs use water-balance-returns-clause-conserves-goal
+from Rattle.kernel.crate.proofs.Balance use
+    below_is, conserved, demand_is, rain_is, rained, surfaced
+from Rattle.kernel.crate.proofs.Code use
+    Number, add_finite, added, cast, cast_number, cast_of_number, divided, mul_number, multiplied,
+    number, sub_finite, subtracted, wide_finite
+from Rattle.kernel.crate.proofs.Steps use within_is
+from Rattle.kernel.specs use Amount, Conserved, Inputs, Modest, Sane, Soil
+from Rattle.kernel.specs.Model use
+    Anything, balance, drained, flow, less, narrow, per_hour, plus, rain, seconds, surface, wide,
+    within, zero
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, binary64, fits
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use IsFinite
+from reals.Rational.Rat use ◌≤◌
+from std.Bool use false
+from std.Path use ap, refl, subst⁻¹, ◌∙◌, ◌≡◌
+
+modest : {x : Float} → Sane x → Modest x
+modest it = record { amount = it.amount; most = lin it.most (reify atom) unfold follows in tt }
+
+over : {a b c d : Float} → a ≡ b → c ≡ d → F.div binary64 a c ≡ F.div binary64 b d
+over above below = λ j. F.div binary64 (above j) (below j)
+
+per_hour_held : T (fits binary32 per_hour)
+unfolding fits
+per_hour_held = tt
+
+pub water-balance-returns-clause-conserves {𝓁} : water-balance-returns-clause-conserves-goal {𝓁}
+unfolding balance drained flow seconds
+water-balance-returns-clause-conserves known it =
+    let p : Soil = record {
+      wm = known.args.p.now.wm;
+      ke = known.args.p.now.ke;
+      hmaxaq = known.args.p.now.hmaxaq;
+    } in
+    let i : Inputs = record {
+      sm = known.args.sm.old;
+      gw = known.args.gw.old;
+      hours = known.args.hours;
+      precip = known.args.precip;
+      pet = known.args.pet;
+    } in
+    let hours_number = number _ it.hours.finite in
+    -- Rain and demand
+    let rained_number =
+      mul_number binary32 i.precip i.hours it.precip.amount.finite it.hours.finite in
+    let fallen =
+      multiplied binary32 known.ranges.precip.0 known.ranges.hours.0
+        (number _ it.precip.amount.finite) hours_number rained_number known.mul.ensures.value in
+    let rains =
+      cast binary64 (subst⁻¹ (λ x. Number x) fallen rained_number) known.cast-rain.ensures.value
+      ∙ ap wide fallen in
+    let asked_number = mul_number binary32 i.pet i.hours it.pet.amount.finite it.hours.finite in
+    let asked =
+      multiplied binary32 known.ranges.pet.0 known.ranges.hours.0 (number _ it.pet.amount.finite)
+        hours_number asked_number known.mul-2.ensures.value in
+    let asked' =
+      cast binary64 (subst⁻¹ (λ x. Number x) asked asked_number) known.cast.ensures.value
+      ∙ ap wide asked in
+    let ke = cast binary64 (number _ it.ke.amount.finite) known.cast-2.ensures.value in
+    let blank : Anything = record {
+      surface = record {
+        soaks = zero;
+        into = zero;
+        can = zero;
+        from_soil = zero;
+        from_ground = zero;
+        full = false;
+      };
+      drain = zero;
+      base = zero;
+    } in
+    let demand_amount = demand_is p i blank it in
+    let demands =
+      multiplied binary64 known.cast.range.0 known.cast-2.range.0
+        (subst⁻¹ (λ x. Number x) asked' (cast_number binary64 _ asked_number))
+        (subst⁻¹ (λ x. Number x) ke (cast_number binary64 _ (number _ it.ke.amount.finite)))
+        (subst⁻¹ (λ x. Number x) (λ j. F.mul binary64 (asked' j) (ke j))
+          (number _ demand_amount.finite))
+        known.mul-demand.ensures.value
+      ∙ λ j. F.mul binary64 (asked' j) (ke j) in
+    -- The surface
+    let rain_modest : Modest (rain p i blank) = record {
+      amount = (rain_is p i blank it).0;
+      most =
+          lin ((rain_is p i blank it).1.above & (rained p i blank it) & it.sm.most & it.gw.most)
+            (reify atom) unfold follows in tt;
+    } in
+    let (u, top) =
+      known.surface-top.ensures.splits (modest it.wm) (modest it.sm) (modest it.gw)
+        (subst⁻¹ Modest rains rain_modest) (subst⁻¹ Amount demands demand_amount) in
+    let tops = top ∙ λ j. surface p.wm i.sm i.gw (rains j) (demands j) u in
+    let some : Anything = record { surface = u; drain = known.mul-3.result; base = zero } in
+    let s = surfaced p i some it in
+    let soil = ap (λ t. t.soil) tops in
+    let soil_fin = subst⁻¹ IsFinite soil s.soil.finite in
+    let drained' = known.within-drained.ensures.value ∙ ap (within known.mul-3.result) soil in
+    let drained_fin =
+      subst⁻¹ IsFinite drained'
+        (within_is known.mul-3.result _ s.soil.finite s.soil.nonneg).finite in
+    let kept_number = sub_finite binary64 _ _ soil_fin (number _ drained_fin) in
+    let kept =
+      subtracted binary64 known.surface-top.range-soil.0 known.within-drained.range.0
+        (number _ soil_fin) (number _ drained_fin) kept_number known.sub.ensures.value in
+    let sm =
+      known.end-sm
+      ∙ cast binary32 (subst⁻¹ (λ x. Number x) kept kept_number) known.cast-sm.ensures.value
+      ∙ ap narrow kept
+      ∙ λ j. narrow (less (soil j) (drained' j)) in
+    -- The aquifer
+    let gw_top = ap (λ t. t.gw) tops in
+    let gw_fin = subst⁻¹ IsFinite gw_top s.gw.finite in
+    let gw_wide = cast binary64 (number _ gw_fin) known.cast-3.ensures.value in
+    let gw_wide_fin =
+      subst⁻¹ IsFinite gw_wide (wide_finite _ known.surface-top.range-gw.0 gw_fin) in
+    let to_ground = ap (λ t. t.to_ground) tops in
+    let to_ground_fin = subst⁻¹ IsFinite to_ground s.to_ground.finite in
+    let more_number = add_finite binary64 _ _ to_ground_fin (number _ drained_fin) in
+    let more =
+      added binary64 known.surface-top.range-to_ground.0 known.within-drained.range.0
+        (number _ to_ground_fin) (number _ drained_fin) more_number known.add.ensures.value in
+    let more'_number = subst⁻¹ (λ x. Number x) more more_number in
+    let all_number = add_finite binary64 _ _ gw_wide_fin more'_number in
+    let all =
+      added binary64 known.cast-3.range.0 known.add.range.0 (number _ gw_wide_fin) more'_number
+        all_number known.add-2.ensures.value in
+    let filled =
+      cast binary32 (subst⁻¹ (λ x. Number x) all all_number) known.cast-4.ensures.value
+      ∙ ap narrow all
+      ∙ λ j.
+          narrow (
+            plus ((gw_wide ∙ ap wide gw_top) j)
+              ((more ∙ λ k. plus (to_ground k) (drained' k)) j)) in
+    let (base, ground) =
+      known.aquifer-ground.ensures.splits it.hmaxaq.amount
+        (subst⁻¹ Amount filled (below_is p i some it).all) in
+    let grounds = ground ∙ λ j. drained p.hmaxaq (filled j) base in
+    -- The flows
+    let any : Anything = record { surface = u; drain = known.mul-3.result; base = base } in
+    let done = conserved p i any it in
+    let hour_number = mul_number binary32 i.hours per_hour it.hours.finite tt in
+    let long =
+      multiplied binary32 known.ranges.hours.0 per_hour_held hours_number refl hour_number
+        known.mul-4.ensures.value in
+    let lasts =
+      cast binary64 (subst⁻¹ (λ x. Number x) long hour_number) known.cast-seconds.ensures.value
+      ∙ ap wide long in
+    let lasts_number = subst⁻¹ (λ x. Number x) lasts (cast_number binary64 _ hour_number) in
+    let fast = ap (λ t. t.overland) tops in
+    let inter = ap (λ t. t.to_inter) tops in
+    let slow = ap (λ g. g.1) grounds in
+    let fast_is = over fast lasts in
+    let inter_is = over inter lasts in
+    let slow_is = over slow lasts in
+    let fast_number =
+      subst⁻¹ (λ x. Number x) fast_is (cast_of_number binary32 _ done.fast.finite) in
+    let inter_number =
+      subst⁻¹ (λ x. Number x) inter_is (cast_of_number binary32 _ done.inter.finite) in
+    let slow_number =
+      subst⁻¹ (λ x. Number x) slow_is (cast_of_number binary32 _ done.base.finite) in
+    let fast' =
+      divided binary64 known.surface-top.range-overland.0 known.cast-seconds.range.0
+        (subst⁻¹ (λ x. Number x) fast (number _ s.overland.finite)) lasts_number fast_number
+        known.div.ensures.value in
+    let inter' =
+      divided binary64 known.surface-top.range-to_inter.0 known.cast-seconds.range.0
+        (subst⁻¹ (λ x. Number x) inter (number _ s.to_inter.finite)) lasts_number inter_number
+        known.div-2.ensures.value in
+    let slow' =
+      divided binary64 known.aquifer-ground.range-out.0 known.cast-seconds.range.0
+        (subst⁻¹ (λ x. Number x) slow (number _ (below_is p i any it).out.finite)) lasts_number
+        slow_number known.div-3.ensures.value in
+    let fast'' =
+      cast binary32 (subst⁻¹ (λ x. Number x) fast' fast_number) known.cast-5.ensures.value
+      ∙ ap narrow (fast' ∙ fast_is) in
+    let inter'' =
+      cast binary32 (subst⁻¹ (λ x. Number x) inter' inter_number) known.cast-6.ensures.value
+      ∙ ap narrow (inter' ∙ inter_is) in
+    let slow'' =
+      cast binary32 (subst⁻¹ (λ x. Number x) slow' slow_number) known.cast-7.ensures.value
+      ∙ ap narrow (slow' ∙ slow_is) in
+    subst⁻¹ (Conserved i)
+      (λ j. record {
+        sm = sm j;
+        gw = (known.end-gw ∙ ap (λ g. g.0) grounds) j;
+        fast = fast'' j;
+        inter = inter'' j;
+        base = slow'' j;
+        evaporated = (tops j).evaporated;
+      })
+      done

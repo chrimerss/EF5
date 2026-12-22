@@ -6,6 +6,10 @@
 
 use crate::Soil;
 
+ghost { from RattleFloats.Ieee use Float };
+ghost { from Rattle.kernel.specs use Amount, Conserves, Modest };
+ghost { from Rattle.kernel.specs.Model use Unknown, drained, surface as surface_model, taken, within as within_model };
+
 /// Runoff in mm/s, and evaporation in mm.
 #[derive(Clone, Copy)]
 pub struct Flows {
@@ -17,7 +21,9 @@ pub struct Flows {
 
 /// `x`, but at least 0 and at most `most`. It is 0 for a NaN.
 #[inline(always)]
-pub fn within(x: f64, most: f64) -> f64 {
+pub fn within(x: f64, most: f64) -> f64
+    ensures value { result ≡ within_model x most }
+{
     if x > 0.0 {
         if x < most { x } else { most }
     } else {
@@ -37,7 +43,7 @@ pub fn balance(
     pet: f32,
 ) -> Flows
     ensures conserves {
-        specs.Conserves
+        Conserves
           (record { wm = p.now.wm; ke = p.now.ke; hmaxaq = p.now.hmaxaq; })
           (record { sm = sm.old; gw = gw.old; hours = hours; precip = precip; pet = pet; })
           (record {
@@ -77,7 +83,16 @@ pub struct Surface {
 }
 
 #[inline(always)]
-pub fn surface(p: &Soil, sm: f32, gw: f32, hours: f32, rain: f64, demand: f64) -> Surface {
+pub fn surface(p: &Soil, sm: f32, gw: f32, hours: f32, rain: f64, demand: f64) -> Surface
+    ensures splits {
+        Modest p.now.wm → Modest sm → Modest gw → Modest rain → Amount demand
+        → (u : Unknown)
+          × (record {
+              soil = result.soil; gw = result.gw; overland = result.overland;
+              to_ground = result.to_ground; to_inter = result.to_inter; evaporated = result.evaporated;
+            } ≡ surface_model p.now.wm sm gw rain demand u)
+    }
+{
     // Water that was routed in earlier, and doesn't fit
     let (held, excess) = if sm > p.wm { (p.wm, (sm - p.wm) as f64) } else { (sm, 0.0) };
     if rain > demand {
@@ -117,7 +132,13 @@ pub struct Taken {
 
 /// Splits `rain`, what reaches the ground, by the variable infiltration curve.
 #[inline(always)]
-pub fn infiltrate(p: &Soil, held: f32, rain: f64) -> Taken {
+pub fn infiltrate(p: &Soil, held: f32, rain: f64) -> Taken
+    ensures splits {
+        Amount p.now.wm → Amount held → Amount rain
+        → (into : Float) × (full : Bool)
+          × ((result.soil, result.runoff) ≡ taken p.now.wm held rain into full)
+    }
+{
     if !(held < p.wm) {
         return Taken { soil: held as f64, runoff: rain };
     }
@@ -146,7 +167,12 @@ pub struct Aquifer {
 
 /// The aquifer spills what doesn't fit, and then drains.
 #[inline(always)]
-pub fn aquifer(p: &Soil, gw: f32, hours: f32) -> Aquifer {
+pub fn aquifer(p: &Soil, gw: f32, hours: f32) -> Aquifer
+    ensures splits {
+        Amount p.now.hmaxaq → Amount gw
+        → (base : Float) × ((result.gw, result.out) ≡ drained p.now.hmaxaq gw base)
+    }
+{
     let (held, spill) = if gw > p.hmaxaq { (p.hmaxaq, (gw - p.hmaxaq) as f64) } else { (gw, 0.0) };
     let base = (p.gwc * ((p.gwe * held / p.hmaxaq).exp() - 1.0) * hours) as f64;
     let base = within(base, held as f64);
