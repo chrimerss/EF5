@@ -1,0 +1,4 @@
+__pycache__/
+bazel-*
+MODULE.bazel.lock
+user.bazelrc
