@@ -11,7 +11,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 rattle=$(cd "${1:?usage: check-proofs.sh RATTLE [ANTT]}" && pwd)
 antt=$(realpath "${2:-$rattle/build/cargo/release/antt}")
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-proofs=(Budget Code Steps Stages Surface Flow Balance)
+proofs=(Budget Code Steps Stages Surface Flow Balance Example)
 
 mkdir -p "$work/src/kernel/crate/proofs" "$work/src/kernel/specs"
 sed "s#@RATTLE@#$rattle#g" "$here/antt-project.json.in" > "$work/antt-project.json"

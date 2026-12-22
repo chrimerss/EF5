@@ -1,0 +1,80 @@
+-- Ordinary inputs that the theorem covers: 10 mm/h of rain for an hour on soil that is half full.
+from Prim.Native.Nat use ◌^◌
+from Rattle.kernel.crate.proofs.Balance use conserved
+from Rattle.kernel.specs use Conserved, Inputs, Reasonable, Sane, Soil
+from Rattle.kernel.specs.Model use Anything, balance
+from RattleFloats.Ieee use Float, fin
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Value use val
+from RattleIntegers.Integer use pos
+from reals.Rational.Rat use nat, ◌≤◌
+from std.Bool use false
+from std.Path use refl, ◌≡◌
+
+pub ten : Float
+ten = fin false 5 (pos 1)
+
+pub hundred : Float
+hundred = fin false 25 (pos 2)
+
+pub one : Float
+one = fin false 1 (pos 0)
+
+pub p : Soil
+p = record { wm = hundred; ke = one; hmaxaq = hundred }
+
+pub i : Inputs
+i = record { sm = ten; gw = ten; hours = one; precip = ten; pet = one }
+
+val-one : val one ≡ nat 1
+unfolding one val
+val-one = refl
+
+val-ten : val ten ≡ nat 10
+unfolding ten val
+val-ten = refl
+
+val-hundred : val hundred ≡ nat 100
+unfolding hundred val
+val-hundred = refl
+
+ten_sane : Sane ten
+unfolding ten
+ten_sane = record {
+  amount = record { finite = tt; nonneg = lin val-ten (reify atom) unfold follows in tt };
+  most = lin val-ten (reify atom) unfold follows in tt;
+}
+
+hundred_sane : Sane hundred
+unfolding hundred
+hundred_sane = record {
+  amount = record { finite = tt; nonneg = lin val-hundred (reify atom) unfold follows in tt };
+  most = lin val-hundred (reify atom) unfold follows in tt;
+}
+
+one_sane : Sane one
+unfolding one
+one_sane = record {
+  amount = record { finite = tt; nonneg = lin val-one (reify atom) unfold follows in tt };
+  most = lin val-one (reify atom) unfold follows in tt;
+}
+
+pub ordinary : Reasonable p i
+unfolding p i
+ordinary = record {
+  wm = hundred_sane;
+  ke = one_sane;
+  hmaxaq = hundred_sane;
+  sm = ten_sane;
+  gw = ten_sane;
+  precip = ten_sane;
+  pet = one_sane;
+  hours = record {
+    finite = one_sane.amount.finite;
+    least = lin val-one (reify atom) unfold follows in tt;
+    most = lin val-one (reify atom) unfold follows in tt;
+  };
+}
+
+pub kept : (any : Anything) → Conserved i (balance p i any)
+kept any = conserved p i any ordinary

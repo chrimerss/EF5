@@ -7,6 +7,7 @@ pub mod Stages
 pub mod Surface
 pub mod Flow
 pub mod Balance
+pub mod Example
 pub mod Within
 pub mod Aquifer
 pub mod Top
