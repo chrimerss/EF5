@@ -408,90 +408,78 @@ struct Flows {
   float fast, inter, base;
 };
 
-static Flows Water(const Node &p, State *s, float hours, float precipIn,
-                   float petIn) {
-  double precip = precipIn * hours; // mm
-  double pet = petIn * hours;
-  double adjPet = pet * p.ke;
-  double overland, lost, wo;
-  double toGround = 0.0, toInter = 0.0;
-  double excess = s->sm - p.wm; // routed in earlier, more than fits
-  if (excess < 0.0) {
-    excess = 0.0;
-  }
+// x, but at least 0 and at most `most`; 0 for a NaN
+static inline double Within(double x, double most) {
+  return x > 0.0 ? (x < most ? x : most) : 0.0;
+}
+
+static inline Flows Water(const Node &p, State *s, float hours, float precipIn,
+                          float petIn) {
+  double rain = precipIn * hours; // mm
+  double demand = (double)(petIn * hours) * p.ke;
+  // Water that was routed in earlier, and doesn't fit
+  float held = s->sm;
+  double overland = 0.0;
   if (s->sm > p.wm) {
-    s->sm = p.wm;
+    held = p.wm;
+    overland = s->sm - p.wm;
   }
-  if (precip > adjPet) {
-    double soil = (precip - adjPet) * p.pervious;
-    double impervious = precip - adjPet - soil;
-    double r;
-    if (s->sm < p.wm) {
+
+  double soil, toGround = 0.0, toInter = 0.0;
+  float gw = s->gw;
+  if (rain > demand) {
+    double net = rain - demand;
+    double reaches = Within(net * p.pervious, net);
+    double runoff = reaches;
+    soil = held;
+    if (held < p.wm) {
       double wmMax = p.wmMax;
-      double a = wmMax * (1 - powf(1 - s->sm / p.wm, p.bInverse));
-      if (soil + a >= wmMax) {
-        r = soil - (p.wm - s->sm);
-        wo = p.wm;
-        if (r < 0) { // only by rounding, and then everything fits
-          r = 0.0;
-          wo = s->sm + soil;
+      double a = wmMax * (1 - powf(1 - held / p.wm, p.bInverse));
+      if (reaches + a >= wmMax) {
+        double room = p.wm - held;
+        if (reaches < room) { // only by rounding
+          soil = held + reaches;
+          runoff = 0.0;
+        } else {
+          soil = p.wm;
+          runoff = reaches - room;
         }
       } else {
         double b = p.bPlus;
-        double in =
-            p.wm * (pow(1 - a / wmMax, b) - pow(1 - (a + soil) / wmMax, b));
-        if (in > soil) {
-          in = soil;
-        }
-        r = soil - in;
-        wo = s->sm + in;
+        double curve =
+            pow(1 - a / wmMax, b) - pow(1 - (a + reaches) / wmMax, b);
+        double into = Within(p.wm * curve, reaches);
+        soil = held + into;
+        runoff = reaches - into;
       }
-    } else {
-      r = soil;
-      wo = p.wm;
     }
-    double can = (s->sm + wo) / p.wm / 2 * (p.fc * hours);
-    toGround = r <= can ? r : can;
-    toInter = r - toGround;
-    overland = impervious + excess;
-    lost = 0.0;
+    double can = ((held + soil) / p.wm / 2) * (p.fc * hours);
+    toGround = Within(can, runoff);
+    toInter = runoff - toGround;
+    overland = (net - reaches) + overland;
   } else {
-    overland = excess;
-    double fromSoil = (adjPet - precip) * s->sm / p.wm;
-    if (fromSoil < s->sm) {
-      wo = s->sm - fromSoil;
-    } else {
-      wo = 0.0;
-      fromSoil = s->sm;
-    }
-    lost = (adjPet - fromSoil - precip) * s->gw / p.hmaxaq;
-    if (!(lost < s->gw)) {
-      lost = s->gw;
-    }
-    s->gw -= lost;
+    double fromSoil = Within((demand - rain) * held / p.wm, held);
+    double fromGround =
+        Within((demand - fromSoil - rain) * gw / p.hmaxaq, gw);
+    soil = held - fromSoil;
+    gw = gw - fromGround;
   }
-  double drained = wo * p.drain;
-  if (wo >= drained) {
-    wo -= drained;
-  } else {
-    drained = wo;
-    wo = 0.0;
+
+  double drained = Within(soil * p.drain, soil);
+  s->sm = soil - drained;
+  gw = gw + (toGround + drained);
+
+  // The aquifer spills what doesn't fit, and then drains
+  double spill = 0.0;
+  if (gw > p.hmaxaq) {
+    spill = gw - p.hmaxaq;
+    gw = p.hmaxaq;
   }
-  s->sm = wo;
-  s->gw += toGround + drained;
-  float spill = 0.0;
-  if (s->gw > p.hmaxaq) {
-    spill = s->gw - p.hmaxaq;
-    s->gw = p.hmaxaq;
-  }
-  double base = p.gwc * (expf(p.gwe * s->gw / p.hmaxaq) - 1) * hours;
-  if (base > s->gw) {
-    base = s->gw;
-    s->gw = 0;
-  } else {
-    s->gw -= base;
-  }
-  float seconds = hours * 3600.0f;
+  double base = p.gwc * (expf(p.gwe * gw / p.hmaxaq) - 1) * hours;
+  base = Within(base, gw);
+  s->gw = gw - base;
+
+  double seconds = hours * 3600.0f;
   Flows out;
   out.fast = overland / seconds;
   out.inter = toInter / seconds;
