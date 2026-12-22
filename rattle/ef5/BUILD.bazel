@@ -2,6 +2,8 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 
 rattle_binary(
     name = "ef5",
+    # For `NAMES`, whose items have the layout of a `core` type.
+    const_eval = True,
     o3 = True,
     whole_program = True,
     visibility = ["//visibility:public"],
