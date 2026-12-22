@@ -5,6 +5,7 @@
 
 #![targets("x86_64-linux")]
 #![dialect(Rust)]
+#![never_panics]
 
 pub mod water;
 pub mod wave;

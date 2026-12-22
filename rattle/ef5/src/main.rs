@@ -27,6 +27,13 @@ pub fn fail(why: &str) -> ! {
     std::process::exit(1)
 }
 
+/// The kernel gives `None` if the nodes, leaks and forcings don't fit together, which `setup` rules out.
+fn check(done: Option<()>) {
+    if done.is_none() {
+        fail("the network of nodes is damaged");
+    }
+}
+
 /// How a step's input and output run.
 #[derive(Clone, Copy, PartialEq)]
 enum Io {
@@ -292,13 +299,13 @@ fn main() {
             tasks.extend(decode.into_iter().map(Task::Decode));
         }
         pool::run(threads, tasks, |task| match task {
-            Task::Model(mut part) => sweep::chunk(&net, &mut part),
+            Task::Model(mut part) => check(sweep::chunk(&net, &mut part)),
             Task::Encode(encode) => encode.run(),
             Task::Decode(decode) => decode.run(),
         });
         let mut whole =
             Part { first: 0, state: &mut model.state, leaked: &mut leaked, sm: &mut sm, unit_q: &mut unit_q };
-        sweep::trunk(&net, &mut whole, &model.trunk);
+        check(sweep::trunk(&net, &mut whole, &model.trunk));
         model_time += model_start.elapsed().as_secs_f64();
         for output in pending.drain(..) {
             output.write(&shape);

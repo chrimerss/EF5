@@ -1,0 +1,119 @@
+-- A flow in mm/s, and the water that it carries in a step.
+from Prim.Native.Nat use ◌^◌
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, binary64, fin
+from RattleFloats.Proofs.FloatOps use div_val, mul_val
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌, ◌✕◌
+from RattleFloats.Value use IsFinite, underflow_error, unit_error, val
+from RattleIntegers.Integer use pos
+from Rattle.kernel.crate.proofs.Budget use Near, tiny
+from Rattle.kernel.crate.proofs.Steps use Is, Limit, cost, loose, loose_cast, loose_range
+from Rattle.kernel.crate.proofs.Stages use Amount, narrow, wide
+from native.Rat use mul-inv
+from reals.Rational.Rat use inv, nat, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌//◌, ◌/◌, ◌<◌, ◌≤◌
+from reals.Rational.RatLaws use stable
+from std.Bool use false
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub per_hour : Float
+per_hour = fin false 225 (pos 4)
+
+unfoldable pub seconds : Float → Float
+seconds hours = wide (F.mul binary32 hours per_hour)
+
+unfoldable pub flow : (hours amount : Float) → Float
+flow hours amount = narrow (F.div binary64 amount (seconds hours))
+
+-- From 4 ms to a century.
+pub record Step (hours : Float) : Type 0 where
+  pub finite : IsFinite hours
+  pub least : 1 // (2 ^ 20) ≤ val hours
+  pub most : val hours ≤ nat (2 ^ 20)
+
+val-per_hour : val per_hour ≡ nat 3600
+unfolding val
+val-per_hour = refl
+
+-- The most that a rounding or two change of a number, for its size.
+abbrev a : ℚ
+a = 1 // (2 ^ 24) + 1 // (2 ^ 50)
+
+abbrev small : ℚ
+small = 1 // (2 ^ 147)
+
+pub record Seconds (s exact : ℚ) : Type 0 where
+  pub least : exact ≤ s + (1 // (2 ^ 24) + 1 // (2 ^ 50)) * exact
+  pub most : s ≤ exact + (1 // (2 ^ 24) + 1 // (2 ^ 50)) * exact
+
+pub seconds_is : (hours : Float) → Step hours
+    → Seconds (val (seconds hours)) (nat 3600 * val hours) × IsFinite (seconds hours)
+unfolding seconds
+seconds_is hours it =
+    let exact : val hours * val per_hour ≡ nat 3600 * val hours =
+      ap (λ z. val hours * z) val-per_hour ∙ (ring (reify atom) (unfold alike in tt)) in
+    let nonneg : 𝟘 ≤ val hours * val per_hour =
+      lin (it.least & exact) (reify atom) unfold follows in tt in
+    let most : val hours * val per_hour ≤ nat (2 ^ 120) =
+      lin (it.most & exact) (reify atom) unfold follows in tt in
+    let product = loose binary32 _ _ nonneg most
+      (mul_val binary32 hours per_hour it.finite tt (loose_range binary32 _ nonneg most)) in
+    let cast = loose_cast binary64 (F.mul binary32 hours per_hour) product.finite product.nonneg
+      (lin (product.near.above & exact & it.most) (reify atom) unfold follows in tt) in
+    (record {
+      least = lin (product.near.below & cast.near.below & exact & it.least) (reify atom)
+        unfold follows in tt;
+      most = lin (product.near.above & cast.near.above & exact & it.least) (reify atom)
+        unfold follows in tt;
+    }, cast.finite)
+
+-- The water that a flow carries over the exact length of the step.
+pub flow_is : {M : ℚ} → Limit M → (hours amount : Float) → Step hours → Amount amount
+    → val amount ≤ M
+    → Amount (flow hours amount)
+      × Near (nat 2 * cost M + tiny (cost M)) (val (flow hours amount) * (nat 3600 * val hours))
+          (val amount)
+unfolding flow
+flow_is {M} limit hours amount it amount_is most =
+    let (around, s_fin) = seconds_is hours it in
+    let s = val (seconds hours) in
+    let exact = nat 3600 * val hours in
+    let x = val amount in
+    let s_least : 1 // 1000 ≤ s = lin (around.least & it.least) (reify atom) unfold follows in tt in
+    let nonzero : ¬ (s ≡ 𝟘) = λ is_zero.
+      lin (s_least & is_zero) (reify atom) unfold follows in tt in
+    let y = x * inv s in
+    let back : y * s ≡ x =
+      (ring (reify atom) (unfold alike in tt) ∙ ap (λ z. x * z) (mul-inv s nonzero))
+        ∙ (ring (reify atom) (unfold alike in tt)) in
+    let y_nonneg : 𝟘 ≤ y = stable _ _ λ below.
+      lin (below ✕ s_least & below & back & amount_is.nonneg) (reify atom) unfold follows in tt in
+    let y_most : y ≤ nat (2 ^ 120) =
+      lin (y_nonneg ✕ s_least & back & most & limit.most) (reify atom) unfold follows in tt in
+    let quotient = loose binary64 _ y y_nonneg y_most
+      (div_val binary64 amount (seconds hours) amount_is.finite s_fin nonzero
+        (loose_range binary64 y y_nonneg y_most)) in
+    let cast = loose_cast binary32 _ quotient.finite quotient.nonneg
+      (lin (quotient.near.above & y_nonneg ✕ s_least & back & most & limit.most) (reify atom)
+        unfold follows in tt) in
+    let f = val (flow hours amount) in
+    let exact_nonneg : 𝟘 ≤ exact = lin it.least (reify atom) unfold follows in tt in
+    let exact_most : exact ≤ nat (2 ^ 32) = lin it.most (reify atom) unfold follows in tt in
+    -- Relative to y, and then times the length of the step
+    let f_most : f ≤ y + a * y + small =
+      lin (quotient.near.above & cast.near.above & y_nonneg) (reify atom) unfold follows in tt in
+    let f_least : y ≤ f + a * y + small =
+      lin (quotient.near.below & cast.near.below & y_nonneg) (reify atom) unfold follows in tt in
+    let carried_most : f * exact ≤ y * exact + a * (y * exact) + small * exact =
+      lin (f_most ✕ exact_nonneg) (reify atom) unfold follows in tt in
+    let carried_least : y * exact ≤ f * exact + a * (y * exact) + small * exact =
+      lin (f_least ✕ exact_nonneg) (reify atom) unfold follows in tt in
+    let whole_most : y * exact ≤ x + a * (y * exact) =
+      lin (around.least ✕ y_nonneg & back) (reify atom) unfold follows in tt in
+    let whole_least : x ≤ y * exact + a * (y * exact) =
+      lin (around.most ✕ y_nonneg & back) (reify atom) unfold follows in tt in
+    (record { finite = cast.finite; nonneg = cast.nonneg }, record {
+      above = lin (carried_most & whole_most & exact_most & most & limit.least) (reify atom)
+        unfold follows in tt;
+      below = lin (carried_least & whole_least & exact_most & most & limit.least) (reify atom)
+        unfold follows in tt;
+    })

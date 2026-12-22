@@ -30,21 +30,24 @@ pub struct Part<'a> {
     pub unit_q: &'a mut [f32],
 }
 
-/// Runs a step for every node of the part whose upstream nodes are in it too.
-pub fn chunk(net: &Net<'_>, part: &mut Part<'_>) {
-    let first = part.first;
+/// Runs a step for every node of the part whose upstream nodes are in it too. Like `trunk`, it never panics,
+/// but gives `None` if the net's indices don't fit together.
+pub fn chunk(net: &Net<'_>, part: &mut Part<'_>) -> Option<()> {
     for at in 0..part.state.len() {
-        if net.nodes[first + at].size as usize <= at + 1 {
-            cell(net, part, at);
+        let node = net.nodes.get(part.first.wrapping_add(at))?;
+        if node.size as usize <= at.wrapping_add(1) {
+            cell(net, part, at)?;
         }
     }
+    Some(())
 }
 
 /// Runs a step for some nodes, each after those upstream of it.
-pub fn trunk(net: &Net<'_>, part: &mut Part<'_>, nodes: &[u32]) {
+pub fn trunk(net: &Net<'_>, part: &mut Part<'_>, nodes: &[u32]) -> Option<()> {
     for &node in nodes {
-        cell(net, part, node as usize - part.first);
+        cell(net, part, (node as usize).checked_sub(part.first)?)?;
     }
+    Some(())
 }
 
 #[derive(Clone, Copy)]
@@ -55,79 +58,75 @@ struct Inflow {
 
 /// What flows in from the nodes that drain straight into this one, the nearest first.
 #[inline(always)]
-fn gather(net: &Net<'_>, part: &Part<'_>, at: usize) -> Inflow {
+fn gather(net: &Net<'_>, part: &Part<'_>, at: usize, size: u32) -> Option<Inflow> {
     let mut inflow = Inflow { overland: 0.0, channel: 0.0 };
-    let mut left = net.nodes[part.first + at].size as usize - 1;
+    let mut left = (size as usize).checked_sub(1)?;
     let mut end = at;
     while left > 0 {
-        let up = &net.nodes[part.first + end - 1];
-        let q = part.state[end - 1].pq as f64;
+        let last = end.checked_sub(1)?;
+        let up = net.nodes.get(part.first.wrapping_add(last))?;
+        let q = part.state.get(last)?.pq as f64;
         if up.channel {
             inflow.channel += q;
         } else {
             inflow.overland += q * up.flow_width;
         }
-        left -= up.size as usize;
-        end -= up.size as usize;
+        // Its subtree has at least the node itself
+        let size = (up.size as usize).max(1);
+        left = left.checked_sub(size)?;
+        end = end.checked_sub(size)?;
     }
-    inflow
+    Some(inflow)
 }
 
 #[inline(always)]
-fn leaked_into(net: &Net<'_>, part: &Part<'_>, at: usize) -> f64 {
-    let node = part.first + at;
-    let from = net.nodes[node].leak_start as usize;
-    let to = net.nodes[node + 1].leak_start as usize;
+fn leaked_into(net: &Net<'_>, part: &Part<'_>, node: usize, from: u32) -> Option<f64> {
+    let to = net.nodes.get(node.wrapping_add(1))?.leak_start;
     let mut sum = 0.0;
-    for &leak in &net.leaks[from..to] {
-        let source = &part.leaked[(leak / 2) as usize - part.first];
+    for &leak in net.leaks.get(from as usize..to as usize)? {
+        let source = part.leaked.get(((leak / 2) as usize).wrapping_sub(part.first))?;
         sum += if leak % 2 == 1 { source.upper } else { source.lower };
     }
-    sum
+    Some(sum)
 }
 
 #[inline(always)]
-fn rain(net: &Net<'_>, node: usize) -> f32 {
-    let place = net.places[node];
+fn rain(net: &Net<'_>, node: usize) -> Option<f32> {
+    let place = *net.places.get(node)?;
     if place == NONE {
-        return 0.0;
+        return Some(0.0);
     }
-    let rate = net.precip[place as usize];
-    if rate != net.precip_none && rate > 0.0 { rate * net.precip_convert } else { 0.0 }
+    let rate = *net.precip.get(place as usize)?;
+    Some(if rate != net.precip_none && rate > 0.0 { rate * net.precip_convert } else { 0.0 })
 }
 
 #[inline(always)]
-fn cell(net: &Net<'_>, part: &mut Part<'_>, at: usize) {
-    let node = part.first + at;
-    let p = &net.nodes[node];
-    let mut state = part.state[at];
-    let flows = balance(
-        &p.soil,
-        p.drain,
-        &mut state.sm,
-        &mut state.gw,
-        net.hours,
-        rain(net, node),
-        net.pet[node],
-    );
-    part.sm[at] = (state.sm as f64 * 100.0 / p.soil.wm as f64) as f32;
+fn cell(net: &Net<'_>, part: &mut Part<'_>, at: usize) -> Option<()> {
+    let node = part.first.wrapping_add(at);
+    let p = net.nodes.get(node)?;
+    let mut state = *part.state.get(at)?;
+    let pet = *net.pet.get(node)?;
+    let precip = rain(net, node)?;
+    let flows = balance(&p.soil, p.drain, &mut state.sm, &mut state.gw, net.hours, precip, pet);
+    *part.sm.get_mut(at)? = (state.sm as f64 * 100.0 / p.soil.wm as f64) as f32;
 
-    let inflow = gather(net, part, at);
+    let inflow = gather(net, part, at, p.size)?;
     let q;
     if p.channel {
-        part.leaked[at] = Leak { lower: 0.0, upper: 0.0 };
-        let leak = leaked_into(net, part, at);
+        *part.leaked.get_mut(at)? = Leak { lower: 0.0, upper: 0.0 };
+        let leak = leaked_into(net, part, node, p.leak_start)?;
         q = channel(p, &mut state, net.hours, flows, inflow, leak);
     } else {
         // Before the sum, since it may leak into itself
-        part.leaked[at] = hillslope(p, &mut state, net.hours, flows, inflow);
-        let leak = leaked_into(net, part, at);
+        *part.leaked.get_mut(at)? = hillslope(p, &mut state, net.hours, flows, inflow);
+        let leak = leaked_into(net, part, node, p.leak_start)?;
         state.ir = (state.ir as f64 + leak) as f32;
         let own = (state.pq as f64 * p.flow_width) as f32;
         q = (own as f64 + leak * p.area as f64 / 3.6) as f32;
     }
-    part.state[at] = state;
-    part.unit_q[at] = (q / p.contrib_area * 10.0 + 0.5).floor() / 10.0;
+    *part.state.get_mut(at)? = state;
+    *part.unit_q.get_mut(at)? = (q / p.contrib_area * 10.0 + 0.5).floor() / 10.0;
+    Some(())
 }
 
 #[inline(always)]

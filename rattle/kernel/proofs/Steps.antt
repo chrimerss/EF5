@@ -1,0 +1,182 @@
+-- Each operation of the water balance on finite floats that aren't negative, as facts for the budget.
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, Format, binary32, binary64, fin, inf, nan
+from RattleFloats.Proofs.FloatOps use
+    InRange, add_val, lt_iff, mul_val, round_gives, rounded_made, sub_val
+from RattleFloats.Proofs.Bounds use T_of_true
+from RattleFloats.Proofs.Rounding use fl_error, fl_nonneg
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌, ◌✕◌
+from RattleFloats.Value use HasVal, IsFinite, fl, largest, underflow_error, unit_error, val
+from Rattle.kernel.crate.proofs.Budget use Near, tiny
+from RattleIntegers.Integer use pos
+from Prim.Native.Nat use ◌^◌
+from reals.Rational.Rat use abs, nat, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, ℚ_algebra
+from reals.Solver.Order use abs_of_nonneg
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl
+from std.Path use ap, refl, subst, subst⁻¹, subst₂, sym, ◌≡◌
+
+-- No amount of water in a step exceeds M, and rounding it to binary32 costs at most `cost M`.
+abbrev pub cost : ℚ → ℚ
+cost M = 1 // (2 ^ 24) * M + 1 // (2 ^ 140)
+
+abbrev pub cost_of : Format → ℚ → ℚ
+cost_of binary32 M = cost M
+cost_of binary64 M = tiny (cost M)
+
+pub record Limit (M : ℚ) : Type 0 where
+  pub least : 𝟙 ≤ M
+  pub most : M ≤ nat (2 ^ 100)
+
+-- A finite float that isn't negative, and is x up to rounding.
+pub record Is (e : ℚ) (r : Float) (x : ℚ) : Type 0 where
+  pub finite : IsFinite r
+  pub nonneg : 𝟘 ≤ val r
+  pub near : Near e (val r) x
+
+mod _ {M : ℚ} (limit : Limit M) where
+  error_small : (f : Format) → unit_error f * M + underflow_error f ≤ cost_of f M
+  error_small binary32 = lin limit.least (reify atom) unfold follows in tt
+  error_small binary64 = lin limit.least (reify atom) unfold follows in tt
+
+  in_range : (f : Format) → M ≤ largest f
+  in_range binary32 = lin limit.most (reify atom) unfold follows in tt
+  in_range binary64 = lin limit.most (reify atom) unfold follows in tt
+
+  range : (f : Format) (x : ℚ) → 𝟘 ≤ x → x ≤ M → InRange f x
+  range f x nonneg most =
+      (lin (nonneg & most & in_range f) (reify atom) unfold follows in tt,
+        lin (most & in_range f) (reify atom) unfold follows in tt)
+
+  is_of_val : (f : Format) (r : Float) (x : ℚ)
+      → 𝟘 ≤ x → x ≤ M → HasVal r (fl f x) → Is (cost_of f M) r x
+  is_of_val f r x nonneg most (finite, value) =
+      let (above, below) = fl_error f x in
+      let size = abs_of_nonneg ℚ_algebra x nonneg in
+      let relative : 𝟘 ≤ unit_error f = //_nonneg _ _ in
+      let bound : unit_error f * x ≤ unit_error f * M =
+        lin (relative ✕ most) (reify atom) unfold follows in tt in
+      let sized : unit_error f * abs x ≡ unit_error f * x = ap (λ z. unit_error f * z) size in
+      record {
+        finite = finite;
+        nonneg = subst⁻¹ (λ z. 𝟘 ≤ z) value (fl_nonneg f x nonneg);
+        near = record {
+          above = lin (value & above & sized & bound & error_small f) (reify atom) unfold follows in tt;
+          below = lin (value & below & sized & bound & error_small f) (reify atom) unfold follows in tt;
+        };
+      }
+
+  pub add_is : (f : Format) (x y : Float)
+      → IsFinite x → IsFinite y → 𝟘 ≤ val x + val y → val x + val y ≤ M
+      → Is (cost_of f M) (F.add f x y) (val x + val y)
+  add_is f x y x_fin y_fin nonneg most =
+      is_of_val f _ _ nonneg most (add_val f x y x_fin y_fin (range f _ nonneg most))
+
+  pub sub_is : (f : Format) (x y : Float)
+      → IsFinite x → IsFinite y → 𝟘 ≤ val x - val y → val x - val y ≤ M
+      → Is (cost_of f M) (F.sub f x y) (val x - val y)
+  sub_is f x y x_fin y_fin nonneg most =
+      is_of_val f _ _ nonneg most (sub_val f x y x_fin y_fin (range f _ nonneg most))
+
+  pub mul_is : (f : Format) (x y : Float)
+      → IsFinite x → IsFinite y → 𝟘 ≤ val x * val y → val x * val y ≤ M
+      → Is (cost_of f M) (F.mul f x y) (val x * val y)
+  mul_is f x y x_fin y_fin nonneg most =
+      is_of_val f _ _ nonneg most (mul_val f x y x_fin y_fin (range f _ nonneg most))
+
+  -- A cast to either format.
+  pub cast_is : (f : Format) (x : Float)
+      → IsFinite x → 𝟘 ≤ val x → val x ≤ M → Is (cost_of f M) (F.rounded f x) (val x)
+  cast_is f x x_fin nonneg most =
+      let (s, a, c, positive, result, value) = rounded_made f x x_fin in
+      let in_it = subst (InRange f) value (range f _ nonneg most) in
+      let rounds : HasVal (F.rounded f x) (fl f (val x)) =
+        subst₂ (λ r x. HasVal r (fl f x)) (sym result) (sym value)
+          (round_gives f s a c positive (inl in_it)) in
+      is_of_val f _ _ nonneg most rounds
+
+-- The error relative to the exact value, for numbers that aren't amounts of water.
+pub loose : (f : Format) (r : Float) (x : ℚ)
+    → 𝟘 ≤ x → x ≤ nat (2 ^ 120) → HasVal r (fl f x) → Is (unit_error f * x + underflow_error f) r x
+loose f r x nonneg most (finite, value) =
+    let (above, below) = fl_error f x in
+    let sized : unit_error f * abs x ≡ unit_error f * x =
+      ap (λ z. unit_error f * z) (abs_of_nonneg ℚ_algebra x nonneg) in
+    record {
+      finite = finite;
+      nonneg = subst⁻¹ (λ z. 𝟘 ≤ z) value (fl_nonneg f x nonneg);
+      near = record {
+        above = lin (value & above & sized) (reify atom) unfold follows in tt;
+        below = lin (value & below & sized) (reify atom) unfold follows in tt;
+      };
+    }
+
+pub loose_range : (f : Format) (x : ℚ) → 𝟘 ≤ x → x ≤ nat (2 ^ 120) → InRange f x
+loose_range binary32 x nonneg most =
+    (lin nonneg (reify atom) unfold follows in tt, lin most (reify atom) unfold follows in tt)
+loose_range binary64 x nonneg most =
+    (lin nonneg (reify atom) unfold follows in tt, lin most (reify atom) unfold follows in tt)
+
+pub loose_cast : (f : Format) (x : Float)
+    → IsFinite x → 𝟘 ≤ val x → val x ≤ nat (2 ^ 120)
+    → Is (unit_error f * val x + underflow_error f) (F.rounded f x) (val x)
+loose_cast f x x_fin nonneg most =
+    let (s, a, c, positive, result, value) = rounded_made f x x_fin in
+    let in_it = subst (InRange f) value (loose_range f _ nonneg most) in
+    let rounds : HasVal (F.rounded f x) (fl f (val x)) =
+      subst₂ (λ r x. HasVal r (fl f x)) (sym result) (sym value)
+        (round_gives f s a c positive (inl in_it)) in
+    loose f _ _ nonneg most rounds
+
+abbrev pub zero : Float
+zero = fin false 0 (pos 0)
+
+-- `x`, but at least 0 and at most `most`.
+unfoldable pub within : Float → Float → Float
+within x most = cond (F.lt zero x) (cond (F.lt x most) x most) zero
+
+pub record Limited (r bound : Float) : Type 0 where
+  pub finite : IsFinite r
+  pub nonneg : 𝟘 ≤ val r
+  pub most : val r ≤ val bound
+
+pub val-zero : val zero ≡ 𝟘
+unfolding val
+val-zero = refl
+
+finite_between : (x most : Float) → IsFinite most → T (F.lt zero x) → T (F.lt x most) → IsFinite x
+finite_between (fin _ _ _) _ _ _ _ = tt
+finite_between (inf false) (fin _ _ _) _ _ never = absurd never
+finite_between (inf true) _ _ never _ = absurd never
+finite_between (inf false) (inf _) never _ _ = absurd never
+finite_between (inf false) (nan _ _ _) never _ _ = absurd never
+finite_between (nan _ _ _) _ _ _ never = absurd never
+
+-- This needs nothing of x: it may be a NaN.
+pub within_is : (x most : Float) → IsFinite most → 𝟘 ≤ val most → Limited (within x most) most
+unfolding within
+within_is x most most_fin nonneg = go (F.lt zero x) (F.lt x most) refl refl
+  where
+    go : (a b : Bool)
+        → F.lt zero x ≡ a → F.lt x most ≡ b → Limited (cond a (cond b x most) zero) most
+    go false _ _ _ = record {
+      finite = tt;
+      nonneg = lin val-zero (reify atom) unfold follows in tt;
+      most = lin (val-zero & nonneg) (reify atom) unfold follows in tt;
+    }
+    go true false _ _ = record {
+      finite = most_fin; nonneg = nonneg; most = lin nonneg (reify atom) unfold follows in tt;
+    }
+    go true true above below =
+        let up = T_of_true _ above in
+        let down = T_of_true _ below in
+        let x_fin = finite_between x most most_fin up down in
+        let more = (lt_iff zero x tt x_fin).0 up in
+        let less = (lt_iff x most x_fin most_fin).0 down in
+        record {
+          finite = x_fin;
+          nonneg = lin (more & val-zero) (reify atom) unfold follows in tt;
+          most = lin less (reify atom) unfold follows in tt;
+        }

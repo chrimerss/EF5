@@ -1,0 +1,254 @@
+-- The stages of the water balance, as `water.rt` computes them. Whatever comes from `powf`, `exp` or a
+-- division is an argument here, about which nothing is assumed.
+from Prim.Native.Nat use ◌^◌
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, binary64
+from RattleFloats.Proofs.Bounds use T_of_true
+from RattleFloats.Proofs.FloatOps use lt_iff
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌, ◌✕◌
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use IsFinite, val
+from Rattle.kernel.crate.proofs.Budget use Near, tiny
+from Rattle.kernel.crate.proofs.Steps use
+    Is, Limit, Limited, add_is, cast_is, cost, sub_is, val-zero, within, within_is, zero
+from reals.Rational.Rat use nat, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use stable, ≤_dec
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr
+from std.Path use refl, subst, ◌≡◌
+
+abbrev pub wide : Float → Float
+wide = F.rounded binary64
+
+abbrev pub narrow : Float → Float
+narrow = F.rounded binary32
+
+abbrev pub plus : Float → Float → Float
+plus = F.add binary64
+
+abbrev pub less : Float → Float → Float
+less = F.sub binary64
+
+-- An amount of water: finite, and not negative.
+pub record Amount (x : Float) : Type 0 where
+  pub finite : IsFinite x
+  pub nonneg : 𝟘 ≤ val x
+
+pub amount_of_is : {e x : ℚ} {r : Float} → Is e r x → Amount r
+amount_of_is it = record { finite = it.finite; nonneg = it.nonneg }
+
+pub amount_of_limited : {r bound : Float} → Limited r bound → Amount r
+amount_of_limited it = record { finite = it.finite; nonneg = it.nonneg }
+
+pub Amount-zero : Amount zero
+Amount-zero = record { finite = tt; nonneg = lin val-zero (reify atom) unfold follows in tt }
+
+-- ---- What `water.rt` computes
+
+unfoldable pub held : (wm sm : Float) → Float
+held wm sm = cond (F.lt wm sm) wm sm
+
+unfoldable pub excess : (wm sm : Float) → Float
+excess wm sm = cond (F.lt wm sm) (wide (F.sub binary32 sm wm)) zero
+
+-- What still fits in the soil.
+unfoldable pub room : (wm h : Float) → Float
+room wm h = wide (F.sub binary32 wm h)
+
+-- What the soil holds after `rain`, and what runs off. `into` and `full` are what the curve gives.
+unfoldable pub taken : (wm h rain into : Float) (full : Bool) → Float × Float
+taken wm h rain into full =
+    cond (F.lt h wm)
+      (cond full
+        (cond (F.lt rain (room wm h)) (plus (wide h) rain, zero) (wide wm, less rain (room wm h)))
+        (plus (wide h) (within into rain), less rain (within into rain)))
+      (wide h, rain)
+
+-- ---- What the soil can't hold
+
+pub not_less : (x y : Float) → IsFinite x → IsFinite y → F.lt x y ≡ false → val y ≤ val x
+not_less x y x_fin y_fin test =
+    stable _ _ λ below. subst T test ((lt_iff x y x_fin y_fin).1 below)
+
+-- Two amounts that x was split into.
+pub record Split (e : ℚ) (a b : Float) (x : ℚ) : Type 0 where
+  pub first : Amount a
+  pub second : Amount b
+  pub near : Near e (val a + val b) x
+
+abbrev pub Splits : ℚ → Float × Float → ℚ → Type 0
+Splits e both x = Split e both.0 both.1 x
+
+mod _ {M : ℚ} (limit : Limit M) where
+  abbrev e : ℚ
+  e = cost M
+
+  pub cost_nonneg : 𝟘 ≤ cost M
+  cost_nonneg = lin limit.least (reify atom) unfold follows in tt
+
+  pub cost_small : cost M ≤ 1 // 1000000 * M
+  cost_small = lin limit.least (reify atom) unfold follows in tt
+
+  pub held_is : (wm sm : Float)
+      → Amount wm → Amount sm → val sm + nat 2 * cost M ≤ M
+      → Split (cost M + tiny (cost M)) (held wm sm) (excess wm sm) (val sm)
+  unfolding held excess
+  held_is wm sm wm_is sm_is room = go (F.lt wm sm) refl
+    where
+      go : (b : Bool) → F.lt wm sm ≡ b
+          → Split (cost M + tiny (cost M)) (cond b wm sm) (cond b (wide (F.sub binary32 sm wm)) zero) (val sm)
+      go false _ = record {
+        first = sm_is;
+        second = Amount-zero;
+        near = record {
+          above = lin (val-zero & cost_nonneg) (reify atom) unfold follows in tt;
+          below = lin (val-zero & cost_nonneg) (reify atom) unfold follows in tt;
+        };
+      }
+      go true test =
+          let more = (lt_iff wm sm wm_is.finite sm_is.finite).0 (T_of_true _ test) in
+          let gap = sub_is limit binary32 sm wm sm_is.finite wm_is.finite
+            (lin more (reify atom) unfold follows in tt)
+            (lin (room & wm_is.nonneg & cost_nonneg) (reify atom) unfold follows in tt) in
+          let cast = cast_is limit binary64 (F.sub binary32 sm wm) gap.finite gap.nonneg
+            (lin (gap.near.above & room & wm_is.nonneg & cost_nonneg) (reify atom) unfold follows in tt) in
+          record {
+            first = wm_is;
+            second = amount_of_is cast;
+            near = record {
+              above = lin (gap.near.above & cast.near.above) (reify atom) unfold follows in tt;
+              below = lin (gap.near.below & cast.near.below) (reify atom) unfold follows in tt;
+            };
+          }
+
+  -- ---- Infiltration
+
+  pub record Fits (h rain : Float) : Type 0 where
+    pub held_is : Amount h
+    pub rain_is : Amount rain
+    pub fits : val h + val rain + nat 20 * cost M ≤ M
+
+  abbrev err : ℚ
+  err = cost M + nat 3 * tiny (cost M)
+
+  saturated : (wm h rain : Float)
+      → Amount wm → Fits h rain → T (F.lt h wm) → val wm - val h + nat 2 * cost M ≤ M
+      → F.lt rain (room wm h) ≡ false
+      → Split (cost M + nat 3 * tiny (cost M)) (wide wm) (less rain (room wm h)) (val h + val rain)
+  unfolding room
+  saturated wm h rain wm_is it test most enough =
+      let c = cost_nonneg in
+      let more = (lt_iff h wm it.held_is.finite wm_is.finite).0 test in
+      let gap = sub_is limit binary32 wm h wm_is.finite it.held_is.finite
+        (lin more (reify atom) unfold follows in tt)
+        (lin (most & c) (reify atom) unfold follows in tt) in
+      let cast = cast_is limit binary64 (F.sub binary32 wm h) gap.finite gap.nonneg
+        (lin (gap.near.above & most & c) (reify atom) unfold follows in tt) in
+      let covers = not_less rain (room wm h) it.rain_is.finite cast.finite enough in
+      let soil = cast_is limit binary64 wm wm_is.finite wm_is.nonneg
+        (lin (covers & cast.near.below & gap.near.below & it.fits & c) (reify atom)
+          unfold follows in tt) in
+      let rest = sub_is limit binary64 rain (room wm h) it.rain_is.finite cast.finite
+        (lin covers (reify atom) unfold follows in tt)
+        (lin (cast.nonneg & it.fits & it.held_is.nonneg & c) (reify atom) unfold follows in tt) in
+      record {
+        first = amount_of_is soil;
+        second = amount_of_is rest;
+        near = record {
+          above = lin (gap.near.below & cast.near.below & soil.near.above & rest.near.above & c)
+            (reify atom) unfold follows in tt;
+          below = lin (gap.near.above & cast.near.above & soil.near.below & rest.near.below & c)
+            (reify atom) unfold follows in tt;
+        };
+      }
+
+-- The soil's room is far too large for the rain to fill it, if it is more than M.
+roomy : {M : ℚ} → Limit M → (wm h rain : Float)
+    → Amount wm → val wm ≤ nat (2 ^ 90) → Amount h → Amount rain
+    → val rain + nat 20 * cost M ≤ M
+    → M ≤ val wm - val h + nat 2 * cost M
+    → F.lt rain (room wm h) ≡ false → ⊥
+unfolding room
+roomy {M} limit wm h rain wm_is wm_most h_is rain_is fits large enough =
+    let gap_nonneg : 𝟘 ≤ val wm - val h =
+      lin (large & limit.least) (reify atom) unfold follows in tt in
+    let wide_limit : Limit (nat 2 * (val wm - val h) + nat 2) = record {
+      least = lin gap_nonneg (reify atom) unfold follows in tt;
+      most = lin (wm_most & h_is.nonneg) (reify atom) unfold follows in tt;
+    } in
+    let gap = sub_is wide_limit binary32 wm h wm_is.finite h_is.finite gap_nonneg
+      (lin gap_nonneg (reify atom) unfold follows in tt) in
+    let cast = cast_is wide_limit binary64 (F.sub binary32 wm h) gap.finite gap.nonneg
+      (lin (gap.near.above & gap_nonneg & wide_limit.most) (reify atom) unfold follows in tt) in
+    let covers = not_less rain (room wm h) rain_is.finite cast.finite enough in
+    lin (covers & cast.near.below & gap.near.below & fits & large & limit.least) (reify atom)
+      unfold follows in tt
+
+mod _ {M : ℚ} (limit : Limit M) where
+  pub taken_is : (wm h rain into : Float) (full : Bool)
+      → Amount wm → val wm ≤ nat (2 ^ 90) → Fits limit h rain
+      → Splits (cost M + nat 3 * tiny (cost M)) (taken wm h rain into full) (val h + val rain)
+  unfolding taken
+  taken_is wm h rain into full wm_is wm_most it =
+      go (F.lt h wm) refl full (F.lt rain (room wm h)) refl
+    where
+      c : 𝟘 ≤ cost M
+      c = cost_nonneg limit
+      soil : Is (tiny (cost M)) (wide h) (val h)
+      soil = cast_is limit binary64 h it.held_is.finite it.held_is.nonneg
+        (lin (it.fits & it.rain_is.nonneg & c) (reify atom) unfold follows in tt)
+      -- All of x goes into the soil
+      add_soil : (x : Float) → Amount x → val x ≤ val rain
+          → Is (tiny (cost M)) (plus (wide h) x) (val (wide h) + val x)
+      add_soil x x_is most = add_is limit binary64 (wide h) x soil.finite x_is.finite
+        (lin (soil.nonneg & x_is.nonneg) (reify atom) unfold follows in tt)
+        (lin (soil.near.above & most & it.fits & c) (reify atom) unfold follows in tt)
+      go : (a : Bool) → F.lt h wm ≡ a → (f b : Bool) → F.lt rain (room wm h) ≡ b
+          → Splits (cost M + nat 3 * tiny (cost M))
+              (cond a
+                (cond f (cond b (plus (wide h) rain, zero) (wide wm, less rain (room wm h)))
+                  (plus (wide h) (within into rain), less rain (within into rain)))
+                (wide h, rain))
+              (val h + val rain)
+      go false _ _ _ _ = record {
+        first = amount_of_is soil;
+        second = it.rain_is;
+        near = record {
+          above = lin (soil.near.above & c) (reify atom) unfold follows in tt;
+          below = lin (soil.near.below & c) (reify atom) unfold follows in tt;
+        };
+      }
+      go true _ true true _ =
+          let all = add_soil rain it.rain_is (lin c (reify atom) unfold follows in tt) in
+          record {
+            first = amount_of_is all;
+            second = Amount-zero;
+            near = record {
+              above = lin (soil.near.above & all.near.above & val-zero & c) (reify atom)
+                unfold follows in tt;
+              below = lin (soil.near.below & all.near.below & val-zero & c) (reify atom)
+                unfold follows in tt;
+            };
+          }
+      go true test true false enough = elim (≤_dec (val wm - val h + nat 2 * cost M) M) [
+        | inl fits ↦ saturated limit wm h rain wm_is it (T_of_true _ test) fits enough
+        | inr large ↦ absurd (roomy limit wm h rain wm_is wm_most it.held_is it.rain_is
+            (lin (it.fits & it.held_is.nonneg) (reify atom) unfold follows in tt)
+            (lin large (reify atom) unfold follows in tt) enough)
+      ]
+      go true _ false _ _ =
+          let part = within_is into rain it.rain_is.finite it.rain_is.nonneg in
+          let all = add_soil (within into rain) (amount_of_limited part) part.most in
+          let rest = sub_is limit binary64 rain (within into rain) it.rain_is.finite part.finite
+            (lin part.most (reify atom) unfold follows in tt)
+            (lin (part.nonneg & it.fits & it.held_is.nonneg & c) (reify atom) unfold follows in tt) in
+          record {
+            first = amount_of_is all;
+            second = amount_of_is rest;
+            near = record {
+              above = lin (soil.near.above & all.near.above & rest.near.above & c) (reify atom)
+                unfold follows in tt;
+              below = lin (soil.near.below & all.near.below & rest.near.below & c) (reify atom)
+                unfold follows in tt;
+            };
+          }
