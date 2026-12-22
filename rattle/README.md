@@ -3,8 +3,8 @@
 A port of EF5's CRESTPHYS water balance and kinematic wave routing, with the GeoTIFF input and output that
 they need, to [Rattle](https://github.com/anthropics/rattle), a verified language that resembles Rust.
 
-**Status:** Rattle's first bootstrap compiler, which has no optimizer and no prover, compiles this code, and the
-program's output is right (see Results). The optimized build and the proofs wait for the full compiler.
+**Status:** the program runs, and is faster than the same algorithm in C++. It was built with `--unproved`, so
+for now nothing is guaranteed of it. The proofs are under way.
 
 | Folder | What it has |
 |---|---|
@@ -58,15 +58,24 @@ What is **not** established yet:
 
 A synthetic 1 km CONUS domain of 7000 x 3500 cells, 9,518,107 of them active, for 8 steps on 4 cores.
 
-| Program, 4 threads | Seconds | Runs |
-|---|---|---|
-| EF5 before the I/O changes (`-O3 -march=native`) | 32.3 | 3 |
-| EF5 with parallel and asynchronous I/O (`-O3 -march=native`) | 27.7 | 3 |
-| C++ twin (`-O2`), `overlap` | 14.6 | 2 |
-| Port compiled by `rustc`, `overlap` | 15.5 | 2 |
-| Port compiled by Rattle | not measured yet | |
+| Program | 4 threads | 1 thread | Peak memory |
+|---|---|---|---|
+| EF5 before the I/O changes (`-O3 -march=native`) | 34.4 s | | 7.3 GB |
+| EF5 with parallel and asynchronous I/O (same flags) | 29.6 s | | 7.6 GB |
+| C++ twin (`-O3 -march=native -ffp-contract=off`) | 14.8 s | 50.3 s | 3.5 GB |
+| Rattle (`-O3 --whole-program`) | **11.3 s** | **36.0 s** | 3.5 GB |
 
-The two EF5 rows were timed against each other, and so were the twin and the port, but in different sessions.
+With 4 threads, these are means of two runs, which took turns in one session and differ by 5% at most. With
+one thread there was one run each. The twin and the port use `--io overlap`.
+
+- The new algorithm and memory layout give most of the gain. They visit the cells in post-order, with whole
+  subbasins for each thread, where EF5 goes level by level through 4,082 levels.
+- Of the 3.5 s between the twin and Rattle, about 0.5 s is in the model, which takes 3.5 s of Rattle's time and
+  4.0 s of the twin's. Most of the rest is compression: Rattle's zlib is faster than the system's (1.3), but
+  its files are 1% larger. With `--level 0`, the two take 9.4 and 10.6 s (one run each).
+- `overlap` hardly beats `parallel` here: 11.3 and 11.5 s in Rattle, and 14.8 and 14.6 s in C++. On a slower
+  disk it may matter more. `serial` took 30.4 s in an earlier version of the twin, when `parallel` took 15.3 s.
+
 ### Agreement with EF5
 
 EF5 here is built with its default flags. The twin's 21 output grids are bit for bit the same. So are those of
@@ -82,7 +91,7 @@ So the program that Rattle compiles differs slightly from EF5:
 | Soil moisture, % | 55 | 7.6e-6 |
 | Soil moisture and groundwater states, mm | 56 and 5 | 3.1e-5 |
 | Interflow reservoir, mm | 12,298 | 1.1e-8 |
-| Channel and overland discharge states | 1,305 and 1,080 | 1.6e-9 |
+| Channel and overland discharge states | 12,622 and 2,721 | 2.3e-9 |
 
-These are from the port compiled by `rustc` with its `f32` functions rounded to the nearest. The program from
-Rattle's bootstrap compiler gave the same bits in all 14 grids of the 7 steps that it was given time for.
+If `rustc` compiles the port with its `f32` functions rounded to the nearest, 19 of the 21 grids are those of
+Rattle bit for bit. Only the two discharge states still differ.
