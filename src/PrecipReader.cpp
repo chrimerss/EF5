@@ -8,6 +8,79 @@
 #include "TifGrid.h"
 #include <cstdio>
 #include <cstring>
+#ifndef _WIN32
+#include <system_error>
+#endif
+
+static FloatGrid *LoadGrid(char *file, SUPPORTED_PRECIP_TYPES type) {
+  switch (type) {
+  case PRECIP_ASCII:
+    return ReadFloatAscGrid(file);
+  case PRECIP_BIF:
+    return ReadFloatBifGrid(file);
+  case PRECIP_TIF:
+    return ReadFloatTifGrid(file);
+  case PRECIP_MRMS:
+    return ReadFloatMRMSGrid(file);
+  case PRECIP_TRMMRT:
+    return ReadFloatTRMMRTGrid(file, NULL);
+    // case PRECIP_TRMMV7:
+    //	return ReadFloatTRMMV6Grid(file);
+  default:
+    ERROR_LOG("Unsupported precip format!");
+  }
+  return NULL;
+}
+
+#ifndef _WIN32
+static void LoadPrefetch(std::string file, SUPPORTED_PRECIP_TYPES type,
+                         FloatGrid **grid) {
+  *grid = LoadGrid(&file[0], type);
+}
+
+PrecipReader::PrecipReader() : prefetchGrid(NULL) { lastPrecipFile[0] = 0; }
+
+PrecipReader::~PrecipReader() { delete TakePrefetched(""); }
+
+void PrecipReader::Prefetch(const char *file, SUPPORTED_PRECIP_TYPES type) {
+  // Only for MRMS files. Each is one gzip stream, so nothing else speeds it up,
+  // while a TIFF decodes faster on all threads once it is needed.
+  if (type != PRECIP_MRMS || prefetchFile == file ||
+      !strcmp(lastPrecipFile, file)) {
+    return;
+  }
+  delete TakePrefetched("");
+  try {
+    prefetcher = std::thread(LoadPrefetch, std::string(file), type,
+                             &prefetchGrid);
+    prefetchFile = file;
+  } catch (const std::system_error &) {
+    // No threads available, Read reads the file itself
+  }
+}
+
+// Ends the prefetch and returns its grid if it was of this file, else NULL
+FloatGrid *PrecipReader::TakePrefetched(const char *file) {
+  if (!prefetcher.joinable()) {
+    return NULL;
+  }
+  prefetcher.join();
+  FloatGrid *grid = prefetchGrid;
+  bool wanted = prefetchFile == file;
+  prefetchGrid = NULL;
+  prefetchFile.clear();
+  if (!wanted) {
+    delete grid;
+    return NULL;
+  }
+  return grid;
+}
+#else
+PrecipReader::PrecipReader() { lastPrecipFile[0] = 0; }
+PrecipReader::~PrecipReader() {}
+void PrecipReader::Prefetch(const char *, SUPPORTED_PRECIP_TYPES) {}
+FloatGrid *PrecipReader::TakePrefetched(const char *) { return NULL; }
+#endif
 
 bool PrecipReader::Read(char *file, SUPPORTED_PRECIP_TYPES type,
                         std::vector<GridNode> *nodes,
@@ -29,30 +102,10 @@ bool PrecipReader::Read(char *file, SUPPORTED_PRECIP_TYPES type,
     strcpy(lastPrecipFile, file);
   }
 
-  // static FloatGrid *precipGrid = NULL;
-  FloatGrid *precipGrid = NULL;
-
-  switch (type) {
-  case PRECIP_ASCII:
-    precipGrid = ReadFloatAscGrid(file);
-    break;
-  case PRECIP_BIF:
-    precipGrid = ReadFloatBifGrid(file);
-    break;
-  case PRECIP_TIF:
-    precipGrid = ReadFloatTifGrid(file);
-    break;
-  case PRECIP_MRMS:
-    precipGrid = ReadFloatMRMSGrid(file);
-    break;
-  case PRECIP_TRMMRT:
-    precipGrid = ReadFloatTRMMRTGrid(file, precipGrid);
-    break;
-    // case PRECIP_TRMMV7:
-    //	precipGrid = ReadFloatTRMMV6Grid(file);
-    break;
-  default:
-    ERROR_LOG("Unsupported precip format!");
+  FloatGrid *precipGrid = TakePrefetched(file);
+  if (!precipGrid) {
+    // Not prefetched, or it couldn't be read then but may have arrived since
+    precipGrid = LoadGrid(file, type);
   }
 
   if (!precipGrid) {

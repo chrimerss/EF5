@@ -904,6 +904,16 @@ int Simulator::LoadForcings(PrecipReader *precipReader, PETReader *petReader,
         retVal = 1;
       }
     }
+
+    // Read the next file while this time step runs
+    TimeVar nextTime = currentTimePrecip;
+    nextTime.Increment(timeStepPrecip);
+    if (nextTime <= endTime) {
+      precipFile->UpdateName(nextTime.GetTM());
+      sprintf(buffer, "%s/%s", precipSec->GetLoc(), precipFile->GetName());
+      precipFile->UpdateName(currentTimePrecip.GetTM());
+      precipReader->Prefetch(buffer, precipSec->GetType());
+    }
   }
 
   if (petReader) {

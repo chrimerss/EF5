@@ -3,9 +3,15 @@
 #include "Messages.h"
 #include "geotiffio.h"
 #include "xtiffio.h"
+#include <algorithm>
 #include <cstdio>
 #include <limits>
+#include <stdint.h>
 #include <stdlib.h>
+#include <vector>
+#if _OPENMP
+#include <omp.h>
+#endif
 #ifndef _WIN32
 #include <mutex>
 #endif
@@ -65,6 +71,69 @@ static TIFF *OpenTif(const char *file, const char *mode) {
 #endif
   TIFFExtenderInit();
   return XTIFFOpen(file, mode);
+}
+
+// Most threads that decode one file; more only adds open files
+static const int maxReadThreads = 8;
+
+// Reads rows [first, last) of a float grid, setting unreadable rows to noData
+static void ReadRows(TIFF *tif, FloatGrid *grid, long first, long last) {
+  for (long i = first; i < last; i++) {
+    if (TIFFReadScanline(tif, grid->data[i], (unsigned int)i, 1) == -1) {
+      for (long j = 0; j < grid->numCols; j++) {
+        grid->data[i][j] = grid->noData;
+      }
+    }
+  }
+}
+
+// Reads every row of a float grid. Strips are compressed independently, so
+// threads decode different strips, each through its own handle because a TIFF
+// handle can't be shared.
+static void ReadAllRows(TIFF *tif, const char *file, FloatGrid *grid) {
+#if _OPENMP
+  uint32_t rowsPerStrip = 0;
+  TIFFGetFieldDefaulted(tif, TIFFTAG_ROWSPERSTRIP, &rowsPerStrip);
+  long stripRows = grid->numRows;
+  if (rowsPerStrip > 0 && (long)rowsPerStrip < grid->numRows) {
+    stripRows = rowsPerStrip;
+  }
+  long numStrips = (grid->numRows + stripRows - 1) / stripRows;
+  int threads = omp_get_max_threads();
+  if (threads > maxReadThreads) {
+    threads = maxReadThreads;
+  }
+  if (threads > numStrips) {
+    threads = (int)numStrips;
+  }
+  if (threads > 1 && !omp_in_parallel()) {
+    std::vector<char> done(numStrips, 0);
+#pragma omp parallel num_threads(threads)
+    {
+      TIFF *own = (omp_get_thread_num() == 0) ? tif : OpenTif(file, "r");
+#pragma omp for schedule(static)
+      for (long s = 0; s < numStrips; s++) {
+        if (own) {
+          long first = s * stripRows;
+          ReadRows(own, grid, first, std::min(first + stripRows, grid->numRows));
+          done[s] = 1;
+        }
+      }
+      if (own && own != tif) {
+        XTIFFClose(own);
+      }
+    }
+    // A thread that couldn't open the file leaves its strips to this one
+    for (long s = 0; s < numStrips; s++) {
+      if (!done[s]) {
+        long first = s * stripRows;
+        ReadRows(tif, grid, first, std::min(first + stripRows, grid->numRows));
+      }
+    }
+    return;
+  }
+#endif
+  ReadRows(tif, grid, 0, grid->numRows);
 }
 
 FloatGrid *ReadFloatTifGrid(const char *file) {
@@ -164,13 +233,7 @@ FloatGrid *ReadFloatTifGrid(const char *file, FloatGrid *incGrid) {
   GTIFKeyGet(gtif, GeogGeodeticDatumGeoKey, &grid->geodeticDatum, 0, 1);
   grid->geoSet = true;
 
-  for (long i = 0; i < grid->numRows; i++) {
-    if (TIFFReadScanline(tif, grid->data[i], (unsigned int)i, 1) == -1) {
-      for (long j = 0; j < grid->numCols; j++) {
-        grid->data[i][j] = grid->noData;
-      }
-    }
-  }
+  ReadAllRows(tif, file, grid);
 
   GTIFFree(gtif);
   XTIFFClose(tif);
