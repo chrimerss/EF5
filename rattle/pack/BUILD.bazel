@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "pack",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rattle//examples/zlib/zip",
+        "@rattle//library/std",
+    ],
+)

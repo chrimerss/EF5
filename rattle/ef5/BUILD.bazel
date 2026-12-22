@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "ef5",
+    o3 = True,
+    whole_program = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//kernel",
+        "//pack",
+        "@rattle//library/std",
+    ],
+)

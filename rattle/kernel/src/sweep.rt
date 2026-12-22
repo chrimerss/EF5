@@ -1,0 +1,170 @@
+//! Runs a time step over a range of nodes, or over some of them.
+
+use crate::water::{Flows, balance};
+use crate::{Leak, Node, State, wave};
+
+/// All that the sweep only reads.
+#[derive(Clone, Copy)]
+pub struct Net<'a> {
+    /// One more than there are nodes. The last only ends the leaks of the one before.
+    pub nodes: &'a [Node],
+    /// `2 * source`, and one more if it is the source's upper share.
+    pub leaks: &'a [u32],
+    /// Where in `precip` each node finds its own, or `NONE`.
+    pub places: &'a [u32],
+    pub pet: &'a [f32],
+    pub hours: f32,
+    pub precip: &'a [f32],
+    pub precip_none: f32,
+    pub precip_convert: f32,
+}
+
+pub const NONE: u32 = u32::MAX;
+
+/// What the sweep writes, for the nodes from `first` on.
+pub struct Part<'a> {
+    pub first: usize,
+    pub state: &'a mut [State],
+    pub leaked: &'a mut [Leak],
+    pub sm: &'a mut [f32],
+    pub unit_q: &'a mut [f32],
+}
+
+/// Runs a step for every node of the part whose upstream nodes are in it too.
+pub fn chunk(net: &Net<'_>, part: &mut Part<'_>) {
+    let first = part.first;
+    for at in 0..part.state.len() {
+        if net.nodes[first + at].size as usize <= at + 1 {
+            cell(net, part, at);
+        }
+    }
+}
+
+/// Runs a step for some nodes, each after those upstream of it.
+pub fn trunk(net: &Net<'_>, part: &mut Part<'_>, nodes: &[u32]) {
+    for &node in nodes {
+        cell(net, part, node as usize - part.first);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Inflow {
+    overland: f64,
+    channel: f64,
+}
+
+/// What flows in from the nodes that drain straight into this one, the nearest first.
+#[inline(always)]
+fn gather(net: &Net<'_>, part: &Part<'_>, at: usize) -> Inflow {
+    let mut inflow = Inflow { overland: 0.0, channel: 0.0 };
+    let mut left = net.nodes[part.first + at].size as usize - 1;
+    let mut end = at;
+    while left > 0 {
+        let up = &net.nodes[part.first + end - 1];
+        let q = part.state[end - 1].pq as f64;
+        if up.channel {
+            inflow.channel += q;
+        } else {
+            inflow.overland += q * up.flow_width;
+        }
+        left -= up.size as usize;
+        end -= up.size as usize;
+    }
+    inflow
+}
+
+#[inline(always)]
+fn leaked_into(net: &Net<'_>, part: &Part<'_>, at: usize) -> f64 {
+    let node = part.first + at;
+    let from = net.nodes[node].leak_start as usize;
+    let to = net.nodes[node + 1].leak_start as usize;
+    let mut sum = 0.0;
+    for &leak in &net.leaks[from..to] {
+        let source = &part.leaked[(leak / 2) as usize - part.first];
+        sum += if leak % 2 == 1 { source.upper } else { source.lower };
+    }
+    sum
+}
+
+#[inline(always)]
+fn rain(net: &Net<'_>, node: usize) -> f32 {
+    let place = net.places[node];
+    if place == NONE {
+        return 0.0;
+    }
+    let rate = net.precip[place as usize];
+    if rate != net.precip_none && rate > 0.0 { rate * net.precip_convert } else { 0.0 }
+}
+
+#[inline(always)]
+fn cell(net: &Net<'_>, part: &mut Part<'_>, at: usize) {
+    let node = part.first + at;
+    let p = &net.nodes[node];
+    let mut state = part.state[at];
+    let flows = balance(
+        &p.soil,
+        p.drain,
+        &mut state.sm,
+        &mut state.gw,
+        net.hours,
+        rain(net, node),
+        net.pet[node],
+    );
+    part.sm[at] = (state.sm as f64 * 100.0 / p.soil.wm as f64) as f32;
+
+    let inflow = gather(net, part, at);
+    let q;
+    if p.channel {
+        part.leaked[at] = Leak { lower: 0.0, upper: 0.0 };
+        let leak = leaked_into(net, part, at);
+        q = channel(p, &mut state, net.hours, flows, inflow, leak);
+    } else {
+        // Before the sum, since it may leak into itself
+        part.leaked[at] = hillslope(p, &mut state, net.hours, flows, inflow);
+        let leak = leaked_into(net, part, at);
+        state.ir = (state.ir as f64 + leak) as f32;
+        let own = (state.pq as f64 * p.flow_width) as f32;
+        q = (own as f64 + leak * p.area as f64 / 3.6) as f32;
+    }
+    part.state[at] = state;
+    part.unit_q[at] = (q / p.contrib_area * 10.0 + 0.5).floor() / 10.0;
+}
+
+#[inline(always)]
+fn hillslope(p: &Node, state: &mut State, hours: f32, flows: Flows, inflow: Inflow) -> Leak {
+    let seconds = hours * 3600.0;
+    let fast = (flows.fast as f64 / 1000.0) as f32;
+    let d = seconds / p.hor_len;
+    let upstream = inflow.overland / p.flow_width;
+    state.pq = wave::step(d, p.alpha0, 0.6, upstream, state.pq, seconds * fast);
+
+    state.ir += flows.inter + flows.base;
+    let leak = (state.ir * p.leaki) as f64;
+    state.ir = (state.ir as f64 - leak) as f32;
+    if state.ir < 0.0 {
+        state.ir = 0.0;
+    }
+    let area = p.area as f64;
+    let lower = if p.area_lower > 0.0 {
+        leak * p.split as f64 * area / p.area_lower as f64
+    } else {
+        0.0
+    };
+    Leak { lower, upper: leak * (1.0 - p.split as f64) * area / p.area_upper as f64 }
+}
+
+#[inline(always)]
+fn channel(p: &Node, state: &mut State, hours: f32, flows: Flows, inflow: Inflow, leak: f64) -> f32 {
+    let seconds = hours * 3600.0;
+    let inter = (flows.inter as f64 + leak) as f32;
+    let fast = (flows.fast as f64 / 1000.0) as f32;
+    let base = (flows.base as f64 / 1000.0) as f32;
+    let inter = (inter as f64 / 1000.0) as f32;
+    let d = seconds / p.hor_len;
+    let upstream = inflow.overland / p.flow_width;
+    state.po = wave::step(d, p.alpha0, 0.6, upstream, state.po, seconds * (fast + inter + base));
+
+    let side = (state.po as f64 * p.flow_width / p.hor_len as f64) as f32;
+    state.pq = wave::step(d, p.alpha, p.beta, inflow.channel, state.pq, seconds * side);
+    state.pq
+}

@@ -1,0 +1,80 @@
+//! CRESTPHYS water balance and kinematic wave routing for one cell, and the sweep over many cells.
+//!
+//! The arithmetic is that of `CRESTPhysModel.cpp` and `KinematicRoute.cpp`, in the same order and with the
+//! same mix of `f32` and `f64`, so that results can be compared bit for bit.
+
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+pub mod water;
+pub mod wave;
+pub mod sweep;
+
+/// What doesn't change while the model runs.
+///
+/// Nodes are in post-order: a node comes right after everything upstream of it, so its subtree is the `size`
+/// nodes that end with it.
+#[derive(Clone, Copy)]
+pub struct Node {
+    /// The fraction of the soil water that drains in a step.
+    pub drain: f64,
+    /// Cell area over flow length, in metres.
+    pub flow_width: f64,
+    pub soil: Soil,
+    /// Of the channel, and of the overland flow.
+    pub alpha: f32,
+    pub beta: f32,
+    pub alpha0: f32,
+    pub leaki: f32,
+    pub hor_len: f32,
+    pub area: f32,
+    pub contrib_area: f32,
+    /// Interflow leaks to two cells. This is the share of the lower one.
+    pub split: f32,
+    pub area_lower: f32,
+    pub area_upper: f32,
+    pub size: u32,
+    /// Where the sources of its interflow start in `Net::leaks`.
+    pub leak_start: u32,
+    pub channel: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Soil {
+    /// The most water that the soil holds, in mm.
+    pub wm: f32,
+    /// `wm * (1 + b)`
+    pub wm_max: f32,
+    /// `1 + b`
+    pub b_plus: f32,
+    /// `1 / (1 + b)`
+    pub b_inverse: f32,
+    /// `1 - im`
+    pub pervious: f32,
+    pub ke: f32,
+    pub fc: f32,
+    /// The most water that the aquifer holds, in mm.
+    pub hmaxaq: f32,
+    pub gwc: f32,
+    pub gwe: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct State {
+    /// Soil moisture and groundwater, in mm.
+    pub sm: f32,
+    pub gw: f32,
+    /// Discharge: per metre on a hillslope, and of the channel in a channel cell.
+    pub pq: f32,
+    /// Overland flow of a channel cell, per metre.
+    pub po: f32,
+    /// The interflow reservoir, in mm.
+    pub ir: f32,
+}
+
+/// What a cell's interflow reservoir gives to the two cells below it, in mm there.
+#[derive(Clone, Copy)]
+pub struct Leak {
+    pub lower: f64,
+    pub upper: f64,
+}

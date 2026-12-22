@@ -1,0 +1,53 @@
+//! One implicit step of the kinematic wave over one cell, as in `KWRoute::RouteInt`.
+
+/// Solves `d q + alpha q^beta = rhs` for `q >= 0`.
+///
+/// The left side increases with `q`, so the root is unique and lies in `[0, rhs / d]`. A Newton step that
+/// leaves that bracket falls back to bisection.
+#[inline]
+pub fn solve(d: f32, alpha: f32, beta: f32, rhs: f32, guess: f32) -> f32 {
+    if !(rhs > 0.0) {
+        return 0.0;
+    }
+    let mut lo = 0.0f64;
+    let mut hi = (rhs / d) as f64;
+    if !(alpha > 0.0) {
+        return hi as f32;
+    }
+    let mut q = if guess as f64 > lo && (guess as f64) < hi { guess as f64 } else { 0.5 * hi };
+    for _ in 0..60 {
+        let power = q.powf(beta as f64);
+        let error = d as f64 * q + alpha as f64 * power - rhs as f64;
+        if error.abs() <= 1e-6 * rhs as f64 || hi - lo <= 1e-12 * hi {
+            break;
+        }
+        if error > 0.0 {
+            hi = q;
+        } else {
+            lo = q;
+        }
+        let next = q - error / (d as f64 + (alpha * beta) as f64 * power / q);
+        q = if next > lo && next < hi { next } else { 0.5 * (lo + hi) };
+    }
+    q as f32
+}
+
+/// The discharge after a step, from that `before` it, the inflow from upstream and the water that comes in
+/// along the cell. `d` is the length of the step over that of the cell.
+#[inline]
+pub fn step(d: f32, alpha: f32, beta: f32, inflow: f64, before: f32, lateral: f32) -> f32 {
+    let sum = inflow + before as f64;
+    let mut slope = 0.0f32;
+    if sum > 0.0 {
+        slope = (sum / 2.0).powf(beta as f64 - 1.0) as f32;
+        if !slope.is_finite() {
+            slope = 0.0;
+        }
+    }
+    let a = (d as f64 * inflow) as f32;
+    let b = alpha * beta * before * slope;
+    let e = alpha * beta * slope;
+    let guess = (a + b + lateral) / (d + e);
+    let rhs = a + alpha * before.powf(beta) + lateral;
+    solve(d, alpha, beta, rhs, guess)
+}

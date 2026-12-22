@@ -1,0 +1,22 @@
+//! Rattle's verified zlib, for callers that have no proof that their buffers are large enough.
+
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+/// Appends a zlib stream for `data`, and gives its length.
+pub fn compress(data: &[u8], level: u8, out: &mut Vec<u8>) -> usize {
+    assert!(data.len() < 1 << 32);
+    let start = out.len();
+    out.resize(start + zip::compress_bound(data.len()), 0);
+    let used = zip::compress(data, level, &mut out[start..]);
+    out.truncate(start + used);
+    used
+}
+
+/// Fills `out` from a stream. It is false if that doesn't hold exactly as much.
+pub fn decompress(stream: &[u8], out: &mut [u8]) -> bool {
+    match zip::decompress(stream, out) {
+        Ok(len) => len == out.len(),
+        Err(_) => false,
+    }
+}

@@ -1,0 +1,127 @@
+//! The water balance of one cell, as in `CRESTPHYSModel::WaterBalanceInt`.
+
+use crate::Soil;
+
+/// Runoff in mm/s.
+#[derive(Clone, Copy)]
+pub struct Flows {
+    pub fast: f32,
+    pub inter: f32,
+    pub base: f32,
+}
+
+/// Where a step's water went, in mm. This is the last thing that is computed before rounding to `f32`.
+#[derive(Clone, Copy)]
+pub struct Budget {
+    pub overland: f64,
+    pub inter: f64,
+    pub base: f64,
+}
+
+/// `precip` and `pet` are in mm/h, and `sm` and `gw` in mm.
+#[inline(always)]
+pub fn balance(
+    p: &Soil,
+    drain: f64,
+    sm: &mut f32,
+    gw: &mut f32,
+    hours: f32,
+    precip: f32,
+    pet: f32,
+) -> Flows {
+    let precip = (precip * hours) as f64;
+    let pet = (pet * hours) as f64;
+    let demand = pet * p.ke as f64;
+
+    // Water that was routed in earlier, and doesn't fit
+    let excess = if *sm > p.wm { (*sm - p.wm) as f64 } else { 0.0 };
+    if *sm > p.wm {
+        *sm = p.wm;
+    }
+
+    let wo;
+    let overland;
+    let mut to_ground = 0.0;
+    let mut to_inter = 0.0;
+    if precip > demand {
+        let soil = (precip - demand) * p.pervious as f64;
+        let impervious = precip - demand - soil;
+        let taken = infiltrate(p, *sm, soil);
+        wo = taken.water;
+        let can = ((*sm as f64 + wo) / p.wm as f64 / 2.0) * (p.fc * hours) as f64;
+        to_ground = if taken.runoff <= can { taken.runoff } else { can };
+        to_inter = taken.runoff - to_ground;
+        overland = impervious + excess;
+    } else {
+        overland = excess;
+        let mut from_soil = (demand - precip) * *sm as f64 / p.wm as f64;
+        if from_soil < *sm as f64 {
+            wo = *sm as f64 - from_soil;
+        } else {
+            wo = 0.0;
+            from_soil = *sm as f64;
+        }
+        let mut lost = (demand - from_soil - precip) * *gw as f64 / p.hmaxaq as f64;
+        if !(lost < *gw as f64) {
+            lost = *gw as f64;
+        }
+        *gw = (*gw as f64 - lost) as f32;
+    }
+
+    let drained = wo * drain;
+    let (kept, drained) = if wo >= drained { (wo - drained, drained) } else { (0.0, wo) };
+    *sm = kept as f32;
+    *gw = (*gw as f64 + (to_ground + drained)) as f32;
+
+    // The aquifer spills what doesn't fit, and then drains
+    let mut spill = 0.0f32;
+    if *gw > p.hmaxaq {
+        spill = *gw - p.hmaxaq;
+        *gw = p.hmaxaq;
+    }
+    let mut base = (p.gwc * ((p.gwe * *gw / p.hmaxaq).exp() - 1.0) * hours) as f64;
+    if base > *gw as f64 {
+        base = *gw as f64;
+        *gw = 0.0;
+    } else {
+        *gw = (*gw as f64 - base) as f32;
+    }
+
+    let seconds = (hours * 3600.0) as f64;
+    Flows {
+        fast: (overland / seconds) as f32,
+        inter: (to_inter / seconds) as f32,
+        base: ((spill as f64 + base) / seconds) as f32,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Taken {
+    /// What the soil holds afterwards.
+    water: f64,
+    runoff: f64,
+}
+
+/// Splits `soil`, the rain that reaches the ground, by the variable infiltration curve.
+#[inline(always)]
+fn infiltrate(p: &Soil, sm: f32, soil: f64) -> Taken {
+    if !(sm < p.wm) {
+        return Taken { water: p.wm as f64, runoff: soil };
+    }
+    let wm_max = p.wm_max as f64;
+    let a = wm_max * (1.0 - (1.0 - sm / p.wm).powf(p.b_inverse)) as f64;
+    if soil + a >= wm_max {
+        let runoff = soil - (p.wm - sm) as f64;
+        if runoff < 0.0 {
+            // Only by rounding. EF5 would fill the soil with water that it doesn't have.
+            return Taken { water: sm as f64 + soil, runoff: 0.0 };
+        }
+        return Taken { water: p.wm as f64, runoff };
+    }
+    let b = p.b_plus as f64;
+    let mut into = p.wm as f64 * ((1.0 - a / wm_max).powf(b) - (1.0 - (a + soil) / wm_max).powf(b));
+    if into > soil {
+        into = soil;
+    }
+    Taken { water: sm as f64 + into, runoff: soil - into }
+}
