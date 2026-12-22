@@ -4,39 +4,20 @@ from Prim.Native.Nat use ◌^◌
 use RattleFloats.Ieee as F
 from RattleFloats.Ieee use Float, binary32, binary64
 from RattleFloats.Proofs.FloatOps use mul_val
-from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌, ◌✕◌
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌, ◌✕◌
 from RattleFloats.Value use val
-from Rattle.kernel.crate.proofs.Budget use Near, tiny
+from Rattle.kernel.specs use
+    Amount, Conserved, Inputs, Near, Outputs, Reasonable, Soil, before
+from Rattle.kernel.crate.proofs.Budget use tiny
 from Rattle.kernel.crate.proofs.Steps use
-    Is, Limit, Limited, add_is, cast_is, cost, loose, loose_cast, loose_range, mul_is, sub_is, within,
+    Limit, add_is, cast_is, cost, loose, loose_cast, loose_range, mul_is, sub_is, within,
     within_is
 from Rattle.kernel.crate.proofs.Stages use
-    Amount, Split, amount_of_is, amount_of_limited, cost_nonneg, excess, held, held_is, less, narrow,
+    amount_of_is, cost_nonneg, excess, held, held_is, less, narrow,
     plus, wide
-from Rattle.kernel.crate.proofs.Surface use Balanced, Given, Surface, Unknown, surface, surface_is, total
-from Rattle.kernel.crate.proofs.Flow use Step, flow, flow_is
-from reals.Rational.Rat use nat, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌//◌, ◌≤◌
-from std.Path use refl, ◌≡◌
-
-pub record Soil : Type 0 where
-  pub wm : Float
-  pub ke : Float
-  pub hmaxaq : Float
-
-pub record Inputs : Type 0 where
-  pub sm : Float
-  pub gw : Float
-  pub hours : Float
-  pub precip : Float
-  pub pet : Float
-
-pub record Outputs : Type 0 where
-  pub sm : Float
-  pub gw : Float
-  pub fast : Float
-  pub inter : Float
-  pub base : Float
-  pub evaporated : Float
+from Rattle.kernel.crate.proofs.Surface use Balanced, Surface, Unknown, surface, surface_is, total
+from Rattle.kernel.crate.proofs.Flow use flow, flow_is
+from reals.Rational.Rat use nat, ℚ, 𝟘, ◌*◌, ◌+◌, ◌//◌, ◌≤◌
 
 -- What the code gets from `powf`, `exp`, divisions and the soil's other parameters.
 pub record Anything : Type 0 where
@@ -72,39 +53,6 @@ mod _ (p : Soil) (i : Inputs) (any : Anything) where
     base = flow i.hours (plus (excess p.hmaxaq filled) base);
     evaporated = top.evaporated;
   }
-
--- Finite, not negative, and at most 2 ^ 40.
-pub record Sane (x : Float) : Type 0 where
-  pub amount : Amount x
-  pub most : val x ≤ nat (2 ^ 40)
-
-pub record Reasonable (p : Soil) (i : Inputs) : Type 0 where
-  pub wm : Sane p.wm
-  pub ke : Sane p.ke
-  pub hmaxaq : Sane p.hmaxaq
-  pub sm : Sane i.sm
-  pub gw : Sane i.gw
-  pub precip : Sane i.precip
-  pub pet : Sane i.pet
-  pub hours : Step i.hours
-
--- In mm, over the exact length of the step.
-abbrev pub before : Inputs → ℚ
-before i = val i.precip * val i.hours + val i.sm + val i.gw
-
-abbrev pub after : Inputs → Outputs → ℚ
-after i o =
-    val o.sm + val o.gw + val o.evaporated
-    + (val o.fast + val o.inter + val o.base) * (nat 3600 * val i.hours)
-
-pub record Conserved (i : Inputs) (o : Outputs) : Type 0 where
-  pub sm : Amount o.sm
-  pub gw : Amount o.gw
-  pub fast : Amount o.fast
-  pub inter : Amount o.inter
-  pub base : Amount o.base
-  pub evaporated : Amount o.evaporated
-  pub near : Near (1 // (2 ^ 20) * (before i + 1 // 1)) (after i o) (before i)
 
 mod _ (p : Soil) (i : Inputs) (any : Anything) (it : Reasonable p i) where
   abbrev water : ℚ

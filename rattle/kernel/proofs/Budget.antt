@@ -1,27 +1,6 @@
--- The water budget of one step over the rationals. Rounding is a list of facts about how far each value may
--- lie from the exact one.
-from RattleFloats.Solve.Rat use alike, atom, follows, lin, ◌&◌, ◌✕◌
-from reals.Rational.Rat use nat, ℚ, 𝟘, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
-
--- r is x, give or take e.
-pub record Near (e r x : ℚ) : Type 0 where
-  pub above : r ≤ x + e
-  pub below : x ≤ r + e
+-- The errors that the proof of the water balance adds up.
+from reals.Rational.Rat use ℚ, ◌*◌, ◌//◌
 
 -- Rounding a sum to binary64 costs 1 / 1000 of what rounding it to binary32 may.
 abbrev pub tiny : ℚ → ℚ
 tiny e = 1 // 1000 * e
-
--- One stage: water comes in as `before` and goes out as `after`.
-pub drain_stage : (e water ground gw out kept sm sum gw1 : ℚ)
-    → 𝟘 ≤ e
-    → Near (tiny e) kept (water - out)
-    → Near e sm kept
-    → Near (tiny e) sum (ground + out)
-    → (gw2 : ℚ) → Near (tiny e) gw2 (gw + sum)
-    → Near e gw1 gw2
-    → Near (nat 2 * e + 3 // 1000 * e) (sm + gw1) (water + ground + gw)
-drain_stage e water ground gw out kept sm sum gw1 pos a b c gw2 d f = record {
-  above = lin (pos & a.above & b.above & c.above & d.above & f.above) (reify atom) unfold follows in tt;
-  below = lin (pos & a.below & b.below & c.below & d.below & f.below) (reify atom) unfold follows in tt;
-}

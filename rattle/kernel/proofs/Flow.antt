@@ -4,16 +4,17 @@ use RattleFloats.Ieee as F
 from RattleFloats.Ieee use Float, binary32, binary64, fin
 from RattleFloats.Proofs.FloatOps use div_val, mul_val
 from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌, ◌✕◌
-from RattleFloats.Value use IsFinite, underflow_error, unit_error, val
+from RattleFloats.Value use IsFinite, val
 from RattleIntegers.Integer use pos
-from Rattle.kernel.crate.proofs.Budget use Near, tiny
-from Rattle.kernel.crate.proofs.Steps use Is, Limit, cost, loose, loose_cast, loose_range
-from Rattle.kernel.crate.proofs.Stages use Amount, narrow, wide
+from Rattle.kernel.specs use Amount, Near, Step
+from Rattle.kernel.crate.proofs.Budget use tiny
+from Rattle.kernel.crate.proofs.Steps use Limit, cost, loose, loose_cast, loose_range
+from Rattle.kernel.crate.proofs.Stages use narrow, wide
 from native.Rat use mul-inv
-from reals.Rational.Rat use inv, nat, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌//◌, ◌/◌, ◌<◌, ◌≤◌
+from reals.Rational.Rat use inv, nat, ℚ, 𝟘, ◌*◌, ◌+◌, ◌//◌, ◌≤◌
 from reals.Rational.RatLaws use stable
 from std.Bool use false
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
 
 abbrev pub per_hour : Float
 per_hour = fin false 225 (pos 4)
@@ -23,12 +24,6 @@ seconds hours = wide (F.mul binary32 hours per_hour)
 
 unfoldable pub flow : (hours amount : Float) → Float
 flow hours amount = narrow (F.div binary64 amount (seconds hours))
-
--- From 4 ms to a century.
-pub record Step (hours : Float) : Type 0 where
-  pub finite : IsFinite hours
-  pub least : 1 // (2 ^ 20) ≤ val hours
-  pub most : val hours ≤ nat (2 ^ 20)
 
 val-per_hour : val per_hour ≡ nat 3600
 unfolding val

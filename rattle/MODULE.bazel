@@ -1,0 +1,9 @@
+"""EF5's distributed model in Rattle. See README.md."""
+
+module(name = "ef5_rattle")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../../anthropics/rattle/rattle",  # Where Rattle's repository is, with its compiler built
+)

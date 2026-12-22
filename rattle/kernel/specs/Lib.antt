@@ -1,0 +1,81 @@
+-- What it means that the water balance of a cell conserves water.
+--
+-- `val` is the exact value of a float, as a fraction. Everything here is exact arithmetic on those.
+from Prim.Native.Nat use ◌^◌
+from RattleFloats.Ieee use Float
+from RattleFloats.Value use IsFinite, val
+from reals.Rational.Rat use nat, ℚ, 𝟘, ◌*◌, ◌+◌, ◌//◌, ◌≤◌
+
+-- Finite, and not negative.
+pub record Amount (x : Float) : Type 0 where
+  pub finite : IsFinite x
+  pub nonneg : 𝟘 ≤ val x
+
+-- And no more than 2 ^ 40, about a trillion mm.
+pub record Sane (x : Float) : Type 0 where
+  pub amount : Amount x
+  pub most : val x ≤ nat (2 ^ 40)
+
+-- A time step in hours, from 4 ms to a century.
+pub record Step (hours : Float) : Type 0 where
+  pub finite : IsFinite hours
+  pub least : 1 // (2 ^ 20) ≤ val hours
+  pub most : val hours ≤ nat (2 ^ 20)
+
+-- r is x, give or take e.
+pub record Near (e r x : ℚ) : Type 0 where
+  pub above : r ≤ x + e
+  pub below : x ≤ r + e
+
+-- The soil's parameters that matter for this. The others may be anything, even a NaN.
+pub record Soil : Type 0 where
+  pub wm : Float
+  pub ke : Float
+  pub hmaxaq : Float
+
+-- Stores in mm, rates in mm/h.
+pub record Inputs : Type 0 where
+  pub sm : Float
+  pub gw : Float
+  pub hours : Float
+  pub precip : Float
+  pub pet : Float
+
+-- Stores and evaporation in mm, runoff in mm/s.
+pub record Outputs : Type 0 where
+  pub sm : Float
+  pub gw : Float
+  pub fast : Float
+  pub inter : Float
+  pub base : Float
+  pub evaporated : Float
+
+pub record Reasonable (p : Soil) (i : Inputs) : Type 0 where
+  pub wm : Sane p.wm
+  pub ke : Sane p.ke
+  pub hmaxaq : Sane p.hmaxaq
+  pub sm : Sane i.sm
+  pub gw : Sane i.gw
+  pub precip : Sane i.precip
+  pub pet : Sane i.pet
+  pub hours : Step i.hours
+
+-- The water there is, in mm: what rains, and what is stored.
+abbrev pub before : Inputs → ℚ
+before i = val i.precip * val i.hours + val i.sm + val i.gw
+
+-- Where it is after the step.
+abbrev pub after : Inputs → Outputs → ℚ
+after i o =
+    val o.sm + val o.gw + val o.evaporated
+    + (val o.fast + val o.inter + val o.base) * (nat 3600 * val i.hours)
+
+-- No water appears or disappears, but for one part in 2 ^ 20, and one part in 2 ^ 20 of a millimetre.
+pub record Conserved (i : Inputs) (o : Outputs) : Type 0 where
+  pub sm : Amount o.sm
+  pub gw : Amount o.gw
+  pub fast : Amount o.fast
+  pub inter : Amount o.inter
+  pub base : Amount o.base
+  pub evaporated : Amount o.evaporated
+  pub near : Near (1 // (2 ^ 20) * (before i + 1 // 1)) (after i o) (before i)

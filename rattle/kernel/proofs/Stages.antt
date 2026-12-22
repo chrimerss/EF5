@@ -5,13 +5,14 @@ use RattleFloats.Ieee as F
 from RattleFloats.Ieee use Float, binary32, binary64
 from RattleFloats.Proofs.Bounds use T_of_true
 from RattleFloats.Proofs.FloatOps use lt_iff
-from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌, ◌✕◌
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
 from RattleFloats.Support.Numbers use T
 from RattleFloats.Value use IsFinite, val
-from Rattle.kernel.crate.proofs.Budget use Near, tiny
+from Rattle.kernel.specs use Amount, Near
+from Rattle.kernel.crate.proofs.Budget use tiny
 from Rattle.kernel.crate.proofs.Steps use
     Is, Limit, Limited, add_is, cast_is, cost, sub_is, val-zero, within, within_is, zero
-from reals.Rational.Rat use nat, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
+from reals.Rational.Rat use nat, ℚ, 𝟘, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
 from reals.Rational.RatLaws use stable, ≤_dec
 from std.Bool use Bool, cond, false, true
 from std.Logic use inl, inr
@@ -28,11 +29,6 @@ plus = F.add binary64
 
 abbrev pub less : Float → Float → Float
 less = F.sub binary64
-
--- An amount of water: finite, and not negative.
-pub record Amount (x : Float) : Type 0 where
-  pub finite : IsFinite x
-  pub nonneg : 𝟘 ≤ val x
 
 pub amount_of_is : {e x : ℚ} {r : Float} → Is e r x → Amount r
 amount_of_is it = record { finite = it.finite; nonneg = it.nonneg }

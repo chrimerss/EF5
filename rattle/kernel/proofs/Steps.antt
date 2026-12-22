@@ -8,7 +8,8 @@ from RattleFloats.Proofs.Rounding use fl_error, fl_nonneg
 from RattleFloats.Support.Numbers use T
 from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌, ◌✕◌
 from RattleFloats.Value use HasVal, IsFinite, fl, largest, underflow_error, unit_error, val
-from Rattle.kernel.crate.proofs.Budget use Near, tiny
+from Rattle.kernel.specs use Near
+from Rattle.kernel.crate.proofs.Budget use tiny
 from RattleIntegers.Integer use pos
 from Prim.Native.Nat use ◌^◌
 from reals.Rational.Rat use abs, nat, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
